@@ -6,17 +6,27 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { normalizeAnchors } from '../src/beat-engine.js';
-import { decodeSharePayload, encodeSharePayload, mergeDocuments } from '../src/share-codec.js';
+import {
+  decodeSharePayload,
+  encodeSharePayload,
+  MAX_ANCHORS,
+  mergeDocuments,
+  validateDocument,
+} from '../src/share-codec.js';
 import {
   applyTapBridgeFour,
   applyTapDownbeat,
+  buildImportStatus,
   buildShareExport,
+  canPersistDoc,
   checkLoopWrap,
   createBlankOverlayDoc,
+  DEFAULT_MAX_ANCHORS,
   extractShareToken,
   extractWatchVideoId,
   formatStorageKey,
   formatWebAppUrlInput,
+  getActiveNoteSignature,
   isYouTubeWatchUrl,
   normalizePrefs,
   resolveActiveNotes,
@@ -259,6 +269,434 @@ describe('Manifest V3 安全邊界與建置產物驗證', () => {
       expect(tokenOut.token.startsWith('z1.') || tokenOut.token.startsWith('j1.')).toBe(true);
     } finally {
       await rm(tmpOut, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('PR #19 審查問題回歸測試', () => {
+  test('DEFAULT_MAX_ANCHORS 與 share-codec.js 一致，打點超出 200 個時拒絕且不改動原錨點', () => {
+    expect(DEFAULT_MAX_ANCHORS).toBe(MAX_ANCHORS);
+
+    const anchors199 = Array.from({ length: MAX_ANCHORS - 1 }, (_, i) => ({
+      ms: (i + 1) * 1000,
+      beats: 8 as const,
+      clave: '3-2' as const,
+    }));
+
+    // 199 -> 200 應允許並能通過 validateDocument
+    const downbeat200 = applyTapDownbeat(anchors199, MAX_ANCHORS * 1000, normalizeAnchors, MAX_ANCHORS);
+    expect(downbeat200.limitExceeded).toBe(false);
+    expect(downbeat200.anchors).toHaveLength(MAX_ANCHORS);
+    const doc200 = { ...createBlankOverlayDoc('OYtHvS7n7ic', 'Limit Test'), anchors: downbeat200.anchors };
+    expect(() => validateDocument(doc200)).not.toThrow();
+
+    // 200 個時於新時間點打 T 應攔截
+    const downbeat201 = applyTapDownbeat(downbeat200.anchors, (MAX_ANCHORS + 1) * 1000, normalizeAnchors, MAX_ANCHORS);
+    expect(downbeat201.limitExceeded).toBe(true);
+    expect(downbeat201.anchors).toHaveLength(MAX_ANCHORS);
+
+    // 200 個時於新時間點打 4 拍過門應攔截，且最後一個錨點的 beats 必須維持 8
+    const bridge201 = applyTapBridgeFour(downbeat200.anchors, (MAX_ANCHORS + 1) * 1000, normalizeAnchors, MAX_ANCHORS);
+    expect(bridge201.limitExceeded).toBe(true);
+    expect(bridge201.flippedPrev).toBe(false);
+    expect(bridge201.anchors).toHaveLength(MAX_ANCHORS);
+    expect(bridge201.anchors[MAX_ANCHORS - 1]).toEqual({
+      ms: MAX_ANCHORS * 1000,
+      beats: 8,
+      clave: '3-2',
+    });
+
+    // 同毫秒覆蓋仍維持 200 個，不應誤擋
+    const overwriteDownbeat = applyTapDownbeat(downbeat200.anchors, MAX_ANCHORS * 1000, normalizeAnchors, MAX_ANCHORS);
+    expect(overwriteDownbeat.limitExceeded).toBe(false);
+    expect(overwriteDownbeat.anchors).toHaveLength(MAX_ANCHORS);
+
+    const overwriteBridge = applyTapBridgeFour(downbeat200.anchors, MAX_ANCHORS * 1000, normalizeAnchors, MAX_ANCHORS);
+    expect(overwriteBridge.limitExceeded).toBe(false);
+    expect(overwriteBridge.anchors).toHaveLength(MAX_ANCHORS);
+    expect(overwriteBridge.anchors[MAX_ANCHORS - 1].beats).toBe(4);
+  });
+
+  test('getActiveNoteSignature 納入 layerId 並避免分隔符碰撞', () => {
+    const teacherSig = getActiveNoteSignature([{ layerId: 'teacher-default', id: 'n1' }]);
+    const studentSig = getActiveNoteSignature([{ layerId: 'student-local', id: 'n1' }]);
+    expect(teacherSig).not.toBe(studentSig);
+
+    // 合法 ID 允許冒號，不可因單純字串拼接而碰撞
+    const colonA = getActiveNoteSignature([{ layerId: 'a:b', id: 'c' }]);
+    const colonB = getActiveNoteSignature([{ layerId: 'a', id: 'b:c' }]);
+    expect(colonA).not.toBe(colonB);
+
+    expect(getActiveNoteSignature([])).toBe('');
+  });
+
+  test('canPersistDoc 與 buildImportStatus 防護跨影片誤存並保留寫入失敗警告', () => {
+    expect(canPersistDoc(null, createBlankOverlayDoc('OYtHvS7n7ic'))).toBe(false);
+    expect(canPersistDoc('HEv0iBz4Xlc', null)).toBe(false);
+    expect(canPersistDoc('HEv0iBz4Xlc', createBlankOverlayDoc('OYtHvS7n7ic'))).toBe(false);
+    expect(canPersistDoc('OYtHvS7n7ic', createBlankOverlayDoc('OYtHvS7n7ic'))).toBe(true);
+
+    const okStatus = buildImportStatus({ addedNotes: 2, addedLayers: 1, updatedBeatMap: true }, true);
+    expect(okStatus.tone).toBe('ok');
+    expect(okStatus.message).toContain('已非破壞性合併');
+    expect(okStatus.message).toContain('並更新節拍底圖');
+
+    const failStatus = buildImportStatus({ addedNotes: 2, addedLayers: 1, updatedBeatMap: false }, false);
+    expect(failStatus.tone).toBe('error');
+    expect(failStatus.message).toContain('本機儲存空間寫入失敗');
+    expect(failStatus.message).toContain('暫存於本分頁');
+  });
+
+  test('content.js 實機行為回歸：切歌競態、200 錨點上限、跨層同 id 重繪、匯入寫入失敗', async () => {
+    const flush = async (ticks = 12) => {
+      for (let i = 0; i < ticks; i++) {
+        await Promise.resolve();
+      }
+    };
+
+    class FakeNode {}
+    class FakeClassList {
+      set = new Set<string>();
+      add(...names: string[]) {
+        names.forEach((n) => this.set.add(n));
+      }
+      remove(...names: string[]) {
+        names.forEach((n) => this.set.delete(n));
+      }
+      toggle(name: string, force?: boolean) {
+        const shouldHave = force === undefined ? !this.set.has(name) : Boolean(force);
+        if (shouldHave) this.set.add(name);
+        else this.set.delete(name);
+        return shouldHave;
+      }
+      contains(name: string) {
+        return this.set.has(name);
+      }
+    }
+
+    class FakeElement extends FakeNode {
+      tagName: string;
+      id = '';
+      hidden = false;
+      disabled = false;
+      value = '';
+      textContent = '';
+      title = '';
+      placeholder = '';
+      readOnly = false;
+      isConnected = true;
+      isContentEditable = false;
+      dataset: Record<string, string> = {};
+      attrs: Record<string, string> = {};
+      children: FakeNode[] = [];
+      listeners = new Map<string, Array<(ev: any) => void>>();
+      classList = new FakeClassList();
+      shadowRoot: FakeShadowRoot | null = null;
+      currentTime = 0;
+      duration = 600;
+      playbackRate = 1;
+      paused = true;
+      ended = false;
+      label: any;
+      symbol: any;
+
+      constructor(tag: string) {
+        super();
+        this.tagName = tag.toUpperCase();
+      }
+
+      get className() {
+        return [...this.classList.set].join(' ');
+      }
+      set className(val: string) {
+        this.classList.set.clear();
+        for (const token of String(val || '').split(/\s+/)) {
+          if (token) this.classList.set.add(token);
+        }
+      }
+      setAttribute(name: string, val: string) {
+        this.attrs[name] = String(val);
+      }
+      append(...nodes: FakeNode[]) {
+        this.children.push(...nodes);
+      }
+      remove() {
+        this.isConnected = false;
+      }
+      addEventListener(type: string, fn: (ev: any) => void) {
+        const arr = this.listeners.get(type) || [];
+        arr.push(fn);
+        this.listeners.set(type, arr);
+      }
+      removeEventListener(type: string, fn: (ev: any) => void) {
+        const arr = this.listeners.get(type) || [];
+        this.listeners.set(
+          type,
+          arr.filter((item) => item !== fn),
+        );
+      }
+      dispatchEvent(ev: any) {
+        const arr = this.listeners.get(ev.type) || [];
+        for (const fn of arr) fn(ev);
+      }
+      click() {
+        this.dispatchEvent({ type: 'click', target: this, preventDefault() {}, stopPropagation() {} });
+      }
+      focus() {}
+      select() {}
+      attachShadow() {
+        this.shadowRoot = new FakeShadowRoot();
+        return this.shadowRoot;
+      }
+      findAll(predicate: (el: FakeElement) => boolean, out: FakeElement[] = []) {
+        if (predicate(this)) out.push(this);
+        for (const child of this.children) {
+          if (child instanceof FakeElement) child.findAll(predicate, out);
+        }
+        return out;
+      }
+    }
+
+    class FakeShadowRoot extends FakeElement {
+      activeElement: FakeElement | null = null;
+      adoptedStyleSheets: any[] = [];
+      constructor() {
+        super('#shadow-root');
+      }
+    }
+
+    const fakeVideo = new FakeElement('video');
+    const docListeners = new Map<string, Array<(ev: any) => void>>();
+    const winListeners = new Map<string, Array<(ev: any) => void>>();
+    const addMapListener = (map: Map<string, Array<(ev: any) => void>>, type: string, fn: (ev: any) => void) => {
+      const arr = map.get(type) || [];
+      arr.push(fn);
+      map.set(type, arr);
+    };
+    const emitMap = (map: Map<string, Array<(ev: any) => void>>, type: string, ev: any = {}) => {
+      for (const fn of map.get(type) || []) fn({ type, preventDefault() {}, stopPropagation() {}, composedPath: () => [], ...ev });
+    };
+
+    const storageData: Record<string, any> = {};
+    const setCalls: Array<{ key: string; value: any }> = [];
+    let failNextSet = false;
+    let deferredGet: { key: string; resolve: (val: Record<string, any>) => void } | null = null;
+    let deferNextKey: string | null = null;
+
+    const vidA = 'OYtHvS7n7ic';
+    const vidB = 'HEv0iBz4Xlc';
+    const vidC = 'qkoqQUcGH1A';
+    storageData[formatStorageKey(vidA)] = {
+      ...createBlankOverlayDoc(vidA, 'Track A'),
+      anchors: Array.from({ length: MAX_ANCHORS }, (_, i) => ({
+        ms: (i + 1) * 1000,
+        beats: 8 as const,
+        clave: '3-2' as const,
+      })),
+    };
+    storageData[formatStorageKey(vidB)] = {
+      ...createBlankOverlayDoc(vidB, 'Track B'),
+      layers: [
+        {
+          id: 'teacher-default',
+          role: 'teacher',
+          author: '老師',
+          notes: [{ id: 'n1', startMs: 0, endMs: 1000, tag: 'clave', text: '老師第一句' }],
+        },
+        {
+          id: 'student-local',
+          role: 'student',
+          author: '小明',
+          notes: [{ id: 'n1', startMs: 1000, endMs: 2000, tag: 'tip', text: '同學第一句' }],
+        },
+      ],
+    };
+
+    const fakeDocEl = new FakeElement('html');
+    const fakeBody = new FakeElement('body');
+    const fakeDocument = {
+      title: 'Track A - YouTube',
+      hidden: false,
+      documentElement: fakeDocEl,
+      body: fakeBody,
+      createElement: (tag: string) => new FakeElement(tag),
+      createElementNS: (_ns: string, tag: string) => new FakeElement(tag),
+      createTextNode: (text: string) => Object.assign(new FakeNode(), { textContent: text }),
+      querySelector: (sel: string) => (sel === 'video.html5-main-video' ? fakeVideo : null),
+      addEventListener: (type: string, fn: (ev: any) => void) => addMapListener(docListeners, type, fn),
+    };
+    const fakeWindow = {
+      location: { href: `https://www.youtube.com/watch?v=${vidA}` },
+      addEventListener: (type: string, fn: (ev: any) => void) => addMapListener(winListeners, type, fn),
+      setTimeout: () => 1,
+    };
+
+    const savedGlobals = new Map<string, PropertyDescriptor | undefined>();
+    const setGlobal = (name: string, val: any) => {
+      savedGlobals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+      Object.defineProperty(globalThis, name, { value: val, configurable: true, writable: true });
+    };
+
+    try {
+      setGlobal('__clavepadOverlayBooted', undefined);
+      setGlobal('Node', FakeNode);
+      setGlobal('document', fakeDocument);
+      setGlobal('window', fakeWindow);
+      setGlobal('fetch', async () => ({ ok: true, text: async () => '' }));
+      setGlobal('MutationObserver', class { observe() {} disconnect() {} });
+      setGlobal('CSSStyleSheet', class { replaceSync() {} });
+      setGlobal('requestAnimationFrame', () => 1);
+      setGlobal('cancelAnimationFrame', () => {});
+      setGlobal('chrome', {
+        runtime: {
+          getURL: (rel: string) => {
+            const dir = rel === 'beat-engine.js' || rel === 'share-codec.js' ? 'src' : 'extension';
+            return pathToFileURL(path.join(ROOT, dir, rel)).href;
+          },
+        },
+        storage: {
+          local: {
+            get: async (key: string) => {
+              if (deferNextKey === key) {
+                deferNextKey = null;
+                return new Promise<Record<string, any>>((resolve) => {
+                  deferredGet = { key, resolve };
+                });
+              }
+              return { [key]: storageData[key] };
+            },
+            set: async (obj: Record<string, any>) => {
+              const [key, value] = Object.entries(obj)[0];
+              setCalls.push({ key, value: JSON.parse(JSON.stringify(value)) });
+              if (failNextSet) {
+                failNextSet = false;
+                throw new Error('QuotaExceededError');
+              }
+              storageData[key] = JSON.parse(JSON.stringify(value));
+            },
+          },
+        },
+      });
+
+      const contentUrl = `${pathToFileURL(path.join(ROOT, 'extension', 'content.js')).href}?case=${Date.now()}`;
+      await import(contentUrl);
+      await flush(30);
+
+      const host = fakeDocEl.children[0] as FakeElement;
+      const root = host.shadowRoot!;
+      const findBtn = (match: string) => root.findAll((el) => el.tagName === 'BUTTON' && el.textContent.includes(match))[0];
+      const findEl = (cls: string) => root.findAll((el) => el.classList.contains(cls))[0];
+
+      // 2) MAX_ANCHORS 上限：影片 A 已有 200 個錨點，於新時間點打 T 與 4 都不得寫入
+      fakeVideo.currentTime = 250;
+      emitMap(winListeners, 'keydown', { key: 't', ctrlKey: false, metaKey: false, altKey: false, repeat: false });
+      expect(setCalls).toHaveLength(0);
+      expect(findEl('cp-status').textContent).toContain('200');
+      expect(findEl('cp-status').classList.contains('is-error')).toBe(true);
+
+      emitMap(winListeners, 'keydown', { key: '4', ctrlKey: false, metaKey: false, altKey: false, repeat: false });
+      expect(setCalls).toHaveLength(0);
+      expect(findEl('cp-status').textContent).toContain('200');
+      expect(storageData[formatStorageKey(vidA)].anchors).toHaveLength(MAX_ANCHORS);
+      expect(storageData[formatStorageKey(vidA)].anchors[MAX_ANCHORS - 1].beats).toBe(8);
+      expect(findEl('cp-substatus').textContent).toContain('200 個錨點');
+
+      // 1) 切歌非同步載入期間先清掉舊 doc/vid，點 Son/Rumba 與打點都不得寫進影片 B 鍵名
+      deferNextKey = formatStorageKey(vidB);
+      fakeWindow.location.href = `https://www.youtube.com/watch?v=${vidB}`;
+      emitMap(docListeners, 'yt-navigate-finish');
+      await flush(10);
+      expect(deferredGet?.key).toBe(formatStorageKey(vidB));
+
+      const claveTypeBtn = root.findAll((el) => el.tagName === 'BUTTON' && (el.textContent === 'Son' || el.textContent === 'Rumba'))[0];
+      claveTypeBtn.click();
+      emitMap(winListeners, 'keydown', { key: 't', ctrlKey: false, metaKey: false, altKey: false, repeat: false });
+      await flush(10);
+      expect(setCalls).toHaveLength(0);
+
+      // 完成影片 B 讀取後，才能編輯並存到影片 B 鍵名
+      deferredGet!.resolve({ [formatStorageKey(vidB)]: storageData[formatStorageKey(vidB)] });
+      await flush(20);
+      claveTypeBtn.click();
+      await flush(10);
+      expect(setCalls).toHaveLength(1);
+      expect(setCalls[0].key).toBe(formatStorageKey(vidB));
+      expect(setCalls[0].value.vid).toBe(vidB);
+      expect(setCalls[0].value.claveType).toBe('rumba');
+
+      // 3) 跨層同 id（老師 n1 -> 同學 n1）時橫幅必須正確重繪
+      fakeVideo.currentTime = 0.5;
+      fakeVideo.dispatchEvent({ type: 'seeked', target: fakeVideo });
+      expect(findEl('cp-note-text').textContent).toContain('老師第一句');
+      fakeVideo.currentTime = 1.5;
+      fakeVideo.dispatchEvent({ type: 'seeked', target: fakeVideo });
+      expect(findEl('cp-note-text').textContent).toContain('同學第一句');
+
+      // 4) 匯入合併遇到 chrome.storage.local.set 失敗時，狀態列必須保留失敗警告而非成功綠字
+      const incomingPayload = await encodeSharePayload({
+        ...createBlankOverlayDoc(vidB, 'Track B'),
+        layers: [
+          {
+            id: 'peer-1',
+            role: 'student',
+            author: '小華',
+            notes: [{ id: 'p1', startMs: 3000, tag: 'move', text: '轉身收腳' }],
+          },
+        ],
+      });
+      const importInput = root.findAll((el) => el.tagName === 'TEXTAREA')[0];
+      importInput.value = incomingPayload.fullHash;
+      failNextSet = true;
+      const importBtn = findBtn('匯入合併');
+      importBtn.click();
+      // 等待 DecompressionStream 非同步解壓完成，避免慢速環境提早斷言
+      for (let i = 0; i < 40 && setCalls.length < 2; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      await flush(15);
+      expect(setCalls).toHaveLength(2);
+      expect(setCalls[1].key).toBe(formatStorageKey(vidB));
+      expect(importInput.value).toBe('');
+      expect(findEl('cp-status').classList.contains('is-error')).toBe(true);
+      expect(findEl('cp-status').textContent).toContain('已於記憶體合併');
+      expect(findEl('cp-status').textContent).toContain('新增 1 則筆記');
+      expect(findEl('cp-status').textContent).toContain('本機儲存空間寫入失敗');
+
+      // 儲存成功時，匯入應顯示一般成功狀態（is-ok）
+      const incomingOkPayload = await encodeSharePayload({
+        ...createBlankOverlayDoc(vidB, 'Track B'),
+        layers: [
+          {
+            id: 'peer-2',
+            role: 'student',
+            author: '阿美',
+            notes: [{ id: 'p2', startMs: 4000, tag: 'tip', text: '注意第 5 拍' }],
+          },
+        ],
+      });
+      importInput.value = incomingOkPayload.fullHash;
+      importBtn.click();
+      for (let i = 0; i < 40 && setCalls.length < 3; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      await flush(15);
+      expect(setCalls).toHaveLength(3);
+      expect(findEl('cp-status').classList.contains('is-ok')).toBe(true);
+      expect(findEl('cp-status').textContent).toContain('已非破壞性合併');
+
+      // 確認切到空影片 C 後不會殘留上一支影片的狀態列、筆記或分享欄
+      fakeWindow.location.href = `https://www.youtube.com/watch?v=${vidC}`;
+      emitMap(docListeners, 'yt-navigate-finish');
+      await flush(20);
+      expect(findEl('cp-status').hidden).toBe(true);
+      expect(findEl('cp-notes-list').hidden).toBe(true);
+      expect(findEl('cp-note-banner').hidden).toBe(true);
+      expect(importInput.value).toBe('');
+    } finally {
+      for (const [name, desc] of savedGlobals.entries()) {
+        if (desc === undefined) delete (globalThis as any)[name];
+        else Object.defineProperty(globalThis, name, desc);
+      }
     }
   });
 });

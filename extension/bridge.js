@@ -202,38 +202,61 @@ export function buildShareExport({ token, fullHash, webAppUrl = '' }) {
 }
 
 /**
+ * 與 src/share-codec.js 的 MAX_ANCHORS 保持一致；bridge.js 維持零相對匯入，
+ * 以同時相容 repo 內的單元測試與扁平化後的 dist-extension/ 目錄。
+ */
+export const DEFAULT_MAX_ANCHORS = 200;
+
+/**
  * 純函式版「點第 1 拍 (T)」：沿用前一個錨點的 Clave 方向新增 8 拍區段。
+ * 會在正規化去重後檢查錨點數量上限，以保留「同毫秒覆蓋」並擋下無法匯入的 >200 筆文件。
  * @param {Array<{ms:number, beats:4|8, clave:'3-2'|'2-3'|'none'}>} anchors
  * @param {number} timeMs
  * @param {(list:Array<any>)=>Array<any>} normalizeFn
+ * @param {number} [maxAnchors]
  */
-export function applyTapDownbeat(anchors, timeMs, normalizeFn) {
-  const next = normalizeFn(anchors || []);
+export function applyTapDownbeat(anchors, timeMs, normalizeFn, maxAnchors = DEFAULT_MAX_ANCHORS) {
+  const base = normalizeFn(anchors || []);
   const ms = Math.max(0, Math.round(timeMs));
-  const prevClave = next.length > 0 ? next[next.length - 1].clave : '3-2';
-  next.push({ ms, beats: 8, clave: prevClave });
-  const normalized = normalizeFn(next);
-  return { anchors: normalized, ms, clave: prevClave };
+  const prevClave = base.length > 0 ? base[base.length - 1].clave : '3-2';
+  const normalized = normalizeFn([...base, { ms, beats: 8, clave: prevClave }]);
+  if (Number.isFinite(maxAnchors) && normalized.length > maxAnchors) {
+    return { anchors: base, ms, clave: prevClave, limitExceeded: true };
+  }
+  return { anchors: normalized, ms, clave: prevClave, limitExceeded: false };
 }
 
 /**
  * 純函式版「4 拍過門翻拍 (4)」：將前一段改為 4 拍並翻轉 3-2 ↔ 2-3。
+ * 超出上限時回傳原本未修改的 base 陣列，避免誤把最後一個錨點改寫成 4 拍。
  * @param {Array<{ms:number, beats:4|8, clave:'3-2'|'2-3'|'none'}>} anchors
  * @param {number} timeMs
  * @param {(list:Array<any>)=>Array<any>} normalizeFn
+ * @param {number} [maxAnchors]
  */
-export function applyTapBridgeFour(anchors, timeMs, normalizeFn) {
-  const next = normalizeFn(anchors || []);
+export function applyTapBridgeFour(anchors, timeMs, normalizeFn, maxAnchors = DEFAULT_MAX_ANCHORS) {
+  const base = normalizeFn(anchors || []);
   const ms = Math.max(0, Math.round(timeMs));
-  if (next.length > 0 && next[next.length - 1].ms < ms) {
+  const willFlipPrev = base.length > 0 && base[base.length - 1].ms < ms;
+  let candidate;
+  let clave;
+  if (willFlipPrev) {
+    // 拷貝錨點物件而非原地修改，確保超限退回時不汙染前一段的 beats
+    const next = base.map((item) => ({ ...item }));
     const prev = next[next.length - 1];
     prev.beats = 4;
-    const flipped = prev.clave === '2-3' ? '3-2' : '2-3';
-    next.push({ ms, beats: 8, clave: flipped });
-    return { anchors: normalizeFn(next), ms, clave: flipped, flippedPrev: true };
+    clave = prev.clave === '2-3' ? '3-2' : '2-3';
+    next.push({ ms, beats: 8, clave });
+    candidate = normalizeFn(next);
+  } else {
+    clave = '2-3';
+    candidate = normalizeFn([...base, { ms, beats: 4, clave }]);
   }
-  next.push({ ms, beats: 4, clave: '2-3' });
-  return { anchors: normalizeFn(next), ms, clave: '2-3', flippedPrev: false };
+  if (Number.isFinite(maxAnchors) && candidate.length > maxAnchors) {
+    const fallbackClave = base.length > 0 ? base[base.length - 1].clave : '3-2';
+    return { anchors: base, ms, clave: fallbackClave, flippedPrev: false, limitExceeded: true };
+  }
+  return { anchors: candidate, ms, clave, flippedPrev: willFlipPrev, limitExceeded: false };
 }
 
 /**
@@ -285,4 +308,48 @@ export function resolveActiveNotes(doc, currentMs, pointWindowMs = 6000) {
     return b.startMs - a.startMs;
   });
   return active;
+}
+
+/**
+ * 產生作用中筆記橫幅的快取簽章，必須同時納入 layerId 與 note id。
+ * 不同圖層（例如老師層與同學層）允許共用相同 note.id（如 n1），只比對 id 會漏掉切換重繪；
+ * 改以 JSON.stringify 序列化二元組，也能避免合法 ID 含冒號或逗號時發生碰撞。
+ * @param {Array<{layerId?:string, id?:string}>} matches
+ * @returns {string}
+ */
+export function getActiveNoteSignature(matches) {
+  if (!Array.isArray(matches) || matches.length === 0) return '';
+  return JSON.stringify(matches.map((n) => [n?.layerId || '', n?.id || '']));
+}
+
+/**
+ * 確認當前影片識別碼與已載入文件成對相符，避免切歌非同步讀取期間把舊文件寫進新影片鍵名。
+ * @param {string | null | undefined} currentVid
+ * @param {{vid?:string} | null | undefined} currentDoc
+ * @returns {boolean}
+ */
+export function canPersistDoc(currentVid, currentDoc) {
+  return Boolean(currentVid && currentDoc && currentDoc.vid === currentVid);
+}
+
+/**
+ * 依 chrome.storage.local 寫入結果產生匯入後狀態訊息。
+ * 只有在確定持久化成功時才顯示成功綠字，否則明確保留僅暫存記憶體的警告以免誤導使用者。
+ * @param {{addedNotes?:number, addedLayers?:number, updatedBeatMap?:boolean}} summary
+ * @param {boolean} persisted
+ * @returns {{message:string, tone:'ok'|'error'}}
+ */
+export function buildImportStatus(summary, persisted) {
+  const beatMapText = summary?.updatedBeatMap ? '，並更新節拍底圖' : '';
+  const countsText = `新增 ${summary?.addedNotes ?? 0} 則筆記、${summary?.addedLayers ?? 0} 個圖層${beatMapText}`;
+  if (persisted) {
+    return {
+      message: `已非破壞性合併：${countsText}。`,
+      tone: 'ok',
+    };
+  }
+  return {
+    message: `已於記憶體合併（${countsText}），但本機儲存空間寫入失敗，改動目前僅暫存於本分頁。`,
+    tone: 'error',
+  };
 }

@@ -126,6 +126,7 @@
     const {
       decodeSharePayload,
       encodeSharePayload,
+      MAX_ANCHORS,
       mergeDocuments,
       URL_SAFE_CHAR_LIMIT,
       validateDocument,
@@ -134,7 +135,9 @@
     const {
       applyTapBridgeFour,
       applyTapDownbeat,
+      buildImportStatus,
       buildShareExport,
+      canPersistDoc,
       checkLoopWrap,
       createBlankOverlayDoc,
       extractShareToken,
@@ -142,6 +145,7 @@
       FILTER_LEGENDS,
       formatStorageKey,
       formatWebAppUrlInput,
+      getActiveNoteSignature,
       normalizePrefs,
       PREFS_STORAGE_KEY,
       resolveActiveNotes,
@@ -151,6 +155,7 @@
 
     // 偏好與當前歌曲執行狀態
     let prefs = normalizePrefs(await storageGet(PREFS_STORAGE_KEY));
+    let pendingVid = null;
     let currentVid = null;
     let currentDoc = null;
     let docCorruptWarning = '';
@@ -204,11 +209,14 @@
     }
 
     async function persistDoc() {
-      if (!currentVid || !currentDoc) return;
+      // 雙重確認影片識別碼與文件相符，避免任何非同步競態將舊影片資料寫入新影片鍵名
+      if (!canPersistDoc(currentVid, currentDoc)) return false;
+      const startGen = routeGeneration;
       const ok = await storageSet(formatStorageKey(currentVid), currentDoc);
-      if (!ok) {
+      if (!ok && routeGeneration === startGen) {
         setStatus('本機儲存空間寫入失敗，改動目前僅暫存於本分頁。', 'error');
       }
+      return ok;
     }
 
     function getVideoTimeMs() {
@@ -232,12 +240,12 @@
 
     function startRafIfNeeded() {
       stopRaf();
-      if (!currentVid || !ui || prefs.collapsed || !videoEl) return;
+      if (!currentVid || !currentDoc || !ui || prefs.collapsed || !videoEl) return;
       if (videoEl.paused || videoEl.ended) return;
 
       const tick = () => {
         rafId = null;
-        if (!currentVid || !ui || prefs.collapsed) return;
+        if (!currentVid || !currentDoc || !ui || prefs.collapsed) return;
         // YouTube SPA 切換時有時會替換 <video> 節點；偵測離樹就重新綁定
         if (!videoEl || !videoEl.isConnected) {
           unbindVideo();
@@ -389,7 +397,8 @@
     function renderActiveNotes(timeMs) {
       if (!ui) return;
       const matches = resolveActiveNotes(currentDoc, timeMs);
-      const sig = matches.map((n) => n.id).join(',');
+      // 不同圖層允許重複的 note.id，改用含 layerId 的簽章以免跨層切換時跳過重繪
+      const sig = getActiveNoteSignature(matches);
       if (sig === lastActiveNoteSignature) return;
       lastActiveNoteSignature = sig;
 
@@ -526,12 +535,17 @@
     }
 
     function handleTapDownbeat() {
-      if (!currentDoc) return;
+      if (!currentDoc || !currentVid) return;
       if (!videoEl) {
         setStatus('尚未偵測到影片播放器，無法打點。', 'error');
         return;
       }
-      const result = applyTapDownbeat(currentDoc.anchors, getVideoTimeMs(), normalizeAnchors);
+      const result = applyTapDownbeat(currentDoc.anchors, getVideoTimeMs(), normalizeAnchors, MAX_ANCHORS);
+      if (result.limitExceeded) {
+        // 先攔截超過 MAX_ANCHORS 的結果，避免寫入一份無法通過 validateDocument() 的損毀文件
+        setStatus(`節拍錨點已達上限（${MAX_ANCHORS} 個），請先撤銷或清空部分錨點再新增。`, 'error');
+        return;
+      }
       currentDoc.anchors = result.anchors;
       docCorruptWarning = '';
       lastGridSignature = '';
@@ -542,12 +556,16 @@
     }
 
     function handleTapBridgeFour() {
-      if (!currentDoc) return;
+      if (!currentDoc || !currentVid) return;
       if (!videoEl) {
         setStatus('尚未偵測到影片播放器，無法打點。', 'error');
         return;
       }
-      const result = applyTapBridgeFour(currentDoc.anchors, getVideoTimeMs(), normalizeAnchors);
+      const result = applyTapBridgeFour(currentDoc.anchors, getVideoTimeMs(), normalizeAnchors, MAX_ANCHORS);
+      if (result.limitExceeded) {
+        setStatus(`節拍錨點已達上限（${MAX_ANCHORS} 個），請先撤銷或清空部分錨點再新增。`, 'error');
+        return;
+      }
       currentDoc.anchors = result.anchors;
       docCorruptWarning = '';
       lastGridSignature = '';
@@ -563,7 +581,7 @@
     }
 
     function handleUndoAnchor() {
-      if (!currentDoc || !currentDoc.anchors.length) return;
+      if (!currentDoc || !currentVid || !currentDoc.anchors.length) return;
       currentDoc.anchors = currentDoc.anchors.slice(0, -1);
       lastGridSignature = '';
       renderControls();
@@ -573,7 +591,7 @@
     }
 
     function handleClearAnchors() {
-      if (!currentDoc || !currentDoc.anchors.length) return;
+      if (!currentDoc || !currentVid || !currentDoc.anchors.length) return;
       if (!clearArmed) {
         clearArmed = true;
         renderControls();
@@ -597,7 +615,9 @@
     }
 
     async function handleImportShare() {
-      if (!currentDoc || !ui) return;
+      if (!currentDoc || !currentVid || !ui) return;
+      const startGen = routeGeneration;
+      const startVid = currentVid;
       const raw = ui.shareImportInput.value;
       const token = extractShareToken(raw);
       if (!token) {
@@ -606,9 +626,11 @@
       }
       try {
         const incoming = await decodeSharePayload(token);
-        if (incoming.vid !== currentVid) {
+        // 解碼是非同步操作，若期間已切換影片則直接中止，避免覆蓋新影片文件或狀態列
+        if (routeGeneration !== startGen || currentVid !== startVid || !currentDoc) return;
+        if (incoming.vid !== startVid) {
           setStatus(
-            `此分享連結屬於影片 ${incoming.vid}，與目前播放的 ${currentVid} 不同，已中止匯入以免蓋錯歌。`,
+            `此分享連結屬於影片 ${incoming.vid}，與目前播放的 ${startVid} 不同，已中止匯入以免蓋錯歌。`,
             'error',
           );
           return;
@@ -626,18 +648,21 @@
         ui.shareImportInput.value = '';
         renderControls();
         renderFrame(getVideoTimeMs());
-        await persistDoc();
-        setStatus(
-          `已非破壞性合併：新增 ${summary.addedNotes} 則筆記、${summary.addedLayers} 個圖層${summary.updatedBeatMap ? '，並更新節拍底圖' : ''}。`,
-          'ok',
-        );
+        const saved = await persistDoc();
+        if (routeGeneration !== startGen || currentVid !== startVid) return;
+        // 僅在寫入成功時才顯示成功綠字；失敗時保留記憶體暫存與寫入失敗警告
+        const statusInfo = buildImportStatus(summary, saved);
+        setStatus(statusInfo.message, statusInfo.tone);
       } catch (err) {
+        if (routeGeneration !== startGen || currentVid !== startVid) return;
         setStatus(err instanceof Error ? err.message : '匯入失敗，請檢查分享連結。', 'error');
       }
     }
 
     async function handleExportShare() {
-      if (!currentDoc || !ui) return;
+      if (!currentDoc || !currentVid || !ui) return;
+      const startGen = routeGeneration;
+      const startVid = currentVid;
       try {
         const safeWebUrl = formatWebAppUrlInput(ui.webAppInput.value);
         prefs.webAppUrl = safeWebUrl;
@@ -648,6 +673,7 @@
           includeTeacher: true,
           includeStudentIds: true,
         });
+        if (routeGeneration !== startGen || currentVid !== startVid || !ui) return;
         const exported = buildShareExport({
           token: encoded.token,
           fullHash: encoded.fullHash,
@@ -664,6 +690,7 @@
         } catch {
           copied = false;
         }
+        if (routeGeneration !== startGen || currentVid !== startVid || !ui) return;
         const sizeNote = encoded.charLength > URL_SAFE_CHAR_LIMIT ? '（連結較長，建議改用網頁版分段分享）' : '';
         setStatus(
           `${copied ? '已複製' : '已產生'}${exported.isFullUrl ? '網頁版共筆連結' : ' #m= 分享代碼'}（${encoded.charLength} 字元）${sizeNote}。`,
@@ -674,6 +701,7 @@
           ui.shareExportOutput.select();
         }
       } catch (err) {
+        if (routeGeneration !== startGen || currentVid !== startVid) return;
         setStatus(err instanceof Error ? err.message : '產生分享連結失敗。', 'error');
       }
     }
@@ -738,7 +766,7 @@
         className: 'cp-btn cp-btn-ghost',
         textContent: 'Son',
         onClick: () => {
-          if (!currentDoc) return;
+          if (!currentDoc || !currentVid) return;
           currentDoc.claveType = currentDoc.claveType === 'rumba' ? 'son' : 'rumba';
           lastGridSignature = '';
           renderControls();
@@ -903,9 +931,9 @@
         className: 'cp-btn',
         textContent: '設 A',
         onClick: () => {
-          if (!currentDoc) return;
+          if (!currentDoc || !currentVid) return;
           const ms = getVideoTimeMs();
-          const bMs = currentDoc.loop?.bMs !== null && currentDoc.loop.bMs > ms ? currentDoc.loop.bMs : null;
+          const bMs = currentDoc.loop?.bMs != null && currentDoc.loop.bMs > ms ? currentDoc.loop.bMs : null;
           currentDoc.loop = { aMs: ms, bMs };
           renderControls();
           void persistDoc();
@@ -918,7 +946,7 @@
         className: 'cp-btn',
         textContent: '設 B',
         onClick: () => {
-          if (!currentDoc) return;
+          if (!currentDoc || !currentVid) return;
           const ms = getVideoTimeMs();
           const aMs = currentDoc.loop?.aMs ?? Math.max(0, ms - 8000);
           if (ms <= aMs) {
@@ -939,8 +967,8 @@
         'aria-pressed': 'false',
         textContent: '循環關',
         onClick: () => {
-          if (!currentDoc) return;
-          if (!loopEnabled && (currentDoc.loop?.aMs === null || currentDoc.loop?.bMs === null)) {
+          if (!currentDoc || !currentVid) return;
+          if (!loopEnabled && (currentDoc.loop?.aMs == null || currentDoc.loop?.bMs == null)) {
             setStatus('請先設定起點 A 與終點 B。', 'error');
             return;
           }
@@ -955,7 +983,7 @@
         className: 'cp-btn cp-btn-ghost',
         textContent: '清 A-B',
         onClick: () => {
-          if (!currentDoc) return;
+          if (!currentDoc || !currentVid) return;
           currentDoc.loop = { aMs: null, bMs: null };
           loopEnabled = false;
           renderControls();
@@ -1056,6 +1084,10 @@
         status,
       );
 
+      // 掛載當下即套用停靠位置與收合狀態，避免非同步讀取文件期間同時閃現徽章與面板
+      hostEl.dataset.dock = prefs.dockPosition;
+      badgeBtn.hidden = !prefs.collapsed;
+      panel.hidden = prefs.collapsed;
       shadowRoot.append(badgeBtn, panel);
       document.documentElement.append(hostEl);
 
@@ -1091,6 +1123,9 @@
     }
 
     function unmountUi() {
+      // 遞增世代以中止 pagehide 等直接卸載時仍在飛行中的 loadDocForVideo()
+      routeGeneration += 1;
+      pendingVid = null;
       unbindVideo();
       endPeek();
       if (clearArmTimer !== null) {
@@ -1132,16 +1167,16 @@
     async function handleRouteChange() {
       const nextVid = extractWatchVideoId(window.location.href);
       if (!nextVid) {
-        routeGeneration += 1;
         unmountUi();
         return;
       }
-      if (nextVid === currentVid && hostEl) {
-        if (!videoEl || !videoEl.isConnected) watchForVideo();
+      if (hostEl && (nextVid === currentVid || nextVid === pendingVid)) {
+        if (currentVid === nextVid && (!videoEl || !videoEl.isConnected)) watchForVideo();
         return;
       }
 
       const myGen = ++routeGeneration;
+      pendingVid = nextVid;
       unbindVideo();
       endPeek();
       if (clearArmTimer !== null) {
@@ -1150,17 +1185,37 @@
       }
       loopEnabled = false;
       clearArmed = false;
-      currentVid = nextVid;
+      // 非同步讀取新影片前先清空舊影片狀態，防止編輯按鈕把上一支影片的文件誤存到新影片鍵名
+      currentVid = null;
+      currentDoc = null;
+      docCorruptWarning = '';
       lastGridSignature = '';
       lastActiveStep = -2;
       lastActiveNoteSignature = '';
       setStatus('');
 
       mountUi();
+      if (ui) {
+        // 同步清掉上一支影片的殘留筆記與分享輸入／輸出欄，避免切歌途中誤複製舊連結
+        ui.noteBanner.hidden = true;
+        ui.notesList.textContent = '';
+        ui.notesList.hidden = true;
+        ui.shareImportInput.value = '';
+        ui.shareExportOutput.value = '';
+        ui.undoBtn.disabled = true;
+        ui.clearAnchorsBtn.disabled = true;
+        ui.clearAnchorsBtn.textContent = '清空錨';
+        ui.substatus.textContent = '正在讀取本曲資料…';
+        ui.substatus.classList.remove('is-warn');
+      }
+
       const loaded = await loadDocForVideo(nextVid);
       // 避免快速切換影片時，上一支影片的非同步讀取結果覆蓋目前影片
       if (myGen !== routeGeneration) return;
 
+      // 通過世代檢查後才一併寫入 currentVid 與 currentDoc，確保兩者永遠成對一致
+      pendingVid = null;
+      currentVid = nextVid;
       currentDoc = loaded.doc;
       docCorruptWarning = loaded.warning;
       renderControls();
@@ -1170,7 +1225,7 @@
 
     // 鍵盤快捷鍵：只在面板展開、未聚焦輸入框時攔截 T / 4 / P，收合時完全還給 YouTube 原生操作
     const onGlobalKeyDown = (ev) => {
-      if (!currentVid || !ui || prefs.collapsed) return;
+      if (!currentVid || !currentDoc || !ui || prefs.collapsed) return;
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
       if (isEditableEvent(ev)) return;
 
