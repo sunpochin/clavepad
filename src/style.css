@@ -1106,6 +1106,28 @@
     border-color: var(--accent-conga);
   }
 
+  .footwork-control-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .footwork-bar-label {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--ink-muted);
+  }
+
+  .footwork-pill {
+    display: inline-flex;
+    flex-wrap: wrap;
+    padding: 2px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--line-hairline);
+    border-radius: var(--radius-pill);
+  }
+
   .beat-stage-wrap {
     position: relative;
     padding: var(--space-3);
@@ -1295,6 +1317,169 @@
   .beat-cell.is-current.primary-clave {
     background: var(--accent-clave);
     color: #fffdf8;
+  }
+
+  /* 8 拍腳步對照條：寬螢幕用 16 欄 span 2 對齊半拍格；窄螢幕切為 8 欄不產生水平捲軸 */
+  .footwork-guide {
+    display: grid;
+    gap: 0.45rem;
+    padding-top: 0.55rem;
+    border-top: 1px dashed var(--line-hairline);
+    min-inline-size: 0;
+  }
+
+  .footwork-row {
+    display: grid;
+    grid-template-columns: repeat(16, minmax(0, 1fr));
+    gap: 0.3rem;
+    min-inline-size: 0;
+  }
+
+  .footwork-cell {
+    grid-column: span 2;
+    min-inline-size: 0;
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    gap: 0.16rem;
+    padding: 0.38rem 0.2rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line-hairline);
+    background: var(--bg-surface);
+    color: var(--ink-secondary);
+    text-align: center;
+    transition: transform 80ms ease, background-color 80ms ease, border-color 80ms ease, opacity 120ms ease;
+    user-select: none;
+    overflow: hidden;
+  }
+
+  .footwork-cell.is-step {
+    border-color: var(--line-strong);
+    background: var(--bg-surface);
+    color: var(--ink-primary);
+  }
+
+  .footwork-cell.is-break {
+    border-color: var(--accent-downbeat);
+    background: var(--accent-downbeat-soft);
+    color: var(--accent-downbeat);
+  }
+
+  .footwork-cell.is-pause {
+    border-style: dashed;
+    border-color: var(--line-strong);
+    background: var(--bg-subtle);
+    color: var(--ink-muted);
+    opacity: 0.72;
+  }
+
+  .footwork-cell.is-bridge-off {
+    border-style: dashed;
+    border-color: var(--line-hairline);
+    background: transparent;
+    color: var(--ink-muted);
+    opacity: 0.35;
+  }
+
+  .footwork-cell.is-current {
+    opacity: 1;
+    transform: translateY(-2px);
+    box-shadow: 0 0 0 2px var(--ink-primary);
+  }
+
+  .footwork-cell.is-current.is-step {
+    background: var(--accent-student-soft);
+    border-color: var(--accent-student);
+    color: var(--ink-primary);
+  }
+
+  .footwork-cell.is-current.is-break {
+    background: var(--accent-downbeat);
+    border-color: var(--accent-downbeat);
+    color: #fffdf8;
+  }
+
+  .footwork-cell.is-current.is-pause {
+    background: var(--bg-inset);
+    border-color: var(--ink-secondary);
+    color: var(--ink-primary);
+  }
+
+  .footwork-beat {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.76rem;
+    font-weight: 800;
+    line-height: 1.1;
+  }
+
+  .footwork-action {
+    font-size: 0.74rem;
+    font-weight: 700;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+
+  .footwork-cue {
+    font-family: var(--font-mono);
+    font-size: 0.64rem;
+    font-weight: 700;
+    line-height: 1.1;
+    padding: 0.08rem 0.28rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid currentColor;
+    white-space: nowrap;
+  }
+
+  .footwork-cue-slap {
+    background: #fbf4ea;
+    border-color: var(--accent-conga);
+    color: var(--accent-conga);
+  }
+
+  .footwork-cue-open {
+    background: var(--accent-conga);
+    border-color: var(--accent-conga);
+    color: #fffdf8;
+  }
+
+  .footwork-cell.is-current.is-break .footwork-cue-slap {
+    background: #fffdf8;
+    border-color: #fffdf8;
+    color: var(--accent-downbeat);
+  }
+
+  .footwork-legend {
+    font-size: 0.78rem;
+    color: var(--ink-secondary);
+    line-height: 1.45;
+  }
+
+  @container viz (max-width: 600px) {
+    .footwork-row {
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+      gap: 0.32rem;
+    }
+
+    .footwork-cell {
+      grid-column: auto;
+      padding: 0.32rem 0.08rem;
+      gap: 0.12rem;
+    }
+
+    .footwork-beat {
+      font-size: 0.7rem;
+    }
+
+    .footwork-action {
+      font-size: 0.62rem;
+    }
+
+    .footwork-cue {
+      font-size: 0.52rem;
+      padding: 0.05rem 0.16rem;
+      letter-spacing: -0.03em;
+    }
   }
 
   /* 盲聽毛玻璃（Peek to Check） */

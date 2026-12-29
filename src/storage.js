@@ -1,4 +1,6 @@
-/* 檔案用途：本機共筆資料持久層（IndexedDB 為主，localStorage 優雅退回）與使用者身分設定。所在層：儲存層。主要關聯：share-codec.js、app.js。 */
+/* 檔案用途：本機共筆資料持久層（IndexedDB 為主，localStorage 優雅退回）與使用者身分設定。所在層：儲存層。主要關聯：share-codec.js、footwork.js、app.js。 */
+
+import { FOOTWORK_MODES } from './footwork.js';
 
 const DB_NAME = 'clavepad-v1';
 const DB_VERSION = 1;
@@ -106,7 +108,7 @@ export async function listSavedKeys() {
   return Array.from(keys);
 }
 
-/** 讀取使用者目前選擇的身分（老師／學生）與署名 */
+/** 讀取使用者目前選擇的身分（老師／學生）、署名與腳步對照偏好 */
 export function loadProfile() {
   try {
     const raw = localStorage.getItem(PROFILE_KEY);
@@ -115,12 +117,13 @@ export function loadProfile() {
       return {
         role: parsed.role === 'teacher' ? 'teacher' : 'student',
         author: typeof parsed.author === 'string' && parsed.author.trim() ? parsed.author.trim().slice(0, 60) : '我',
+        footworkMode: FOOTWORK_MODES.includes(parsed.footworkMode) ? parsed.footworkMode : 'off',
       };
     }
   } catch {
     /* 使用預設值 */
   }
-  return { role: 'student', author: '我' };
+  return { role: 'student', author: '我', footworkMode: 'off' };
 }
 
 export function saveProfile(profile) {
@@ -128,6 +131,7 @@ export function saveProfile(profile) {
     localStorage.setItem(PROFILE_KEY, JSON.stringify({
       role: profile.role === 'teacher' ? 'teacher' : 'student',
       author: String(profile.author || '我').trim().slice(0, 60) || '我',
+      footworkMode: FOOTWORK_MODES.includes(profile.footworkMode) ? profile.footworkMode : 'off',
     }));
   } catch {
     /* 私人瀏覽模式忽略儲存失敗 */

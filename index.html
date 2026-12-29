@@ -203,6 +203,16 @@
             <button type="button" class="filter-btn" data-filter="all" aria-pressed="false">全 8 拍層次</button>
           </div>
 
+          <!-- 腳步對照切換（可選，預設關閉以維持減法視覺） -->
+          <div class="footwork-control-bar">
+            <span class="footwork-bar-label">腳步對照</span>
+            <div class="footwork-pill" role="group" aria-label="腳步對照模式">
+              <button type="button" class="footwork-btn chip-btn" data-footwork="off" aria-pressed="true">關閉</button>
+              <button type="button" class="footwork-btn chip-btn" data-footwork="on1" aria-pressed="false">LA On1</button>
+              <button type="button" class="footwork-btn chip-btn" data-footwork="on2" aria-pressed="false">NY On2</button>
+            </div>
+          </div>
+
           <!-- 16 格半拍舞台 + 毛玻璃盲聽遮罩 -->
           <div class="beat-stage-wrap" id="beat-stage-wrap">
             <div class="beat-readout-row">
@@ -214,6 +224,12 @@
             </div>
 
             <div class="beat-grid" id="beat-grid" role="img" aria-label="16 格半拍 Salsa 重音格"></div>
+
+            <!-- 8 拍腳步對照條（置於 #beat-stage-wrap 內，讓盲聽遮罩一併蓋住） -->
+            <div class="footwork-guide" id="footwork-guide" hidden>
+              <div class="footwork-row" id="footwork-row" role="list" aria-label="8 拍腳步對照列"></div>
+              <p id="footwork-legend-text" class="footwork-legend"></p>
+            </div>
 
             <!-- 盲聽毛玻璃（Peek to Check）：按住掀開偷看對答案 -->
             <button type="button" id="blind-veil" class="blind-veil" hidden aria-label="盲聽遮罩已啟用，按住暫時掀開查看重音">
