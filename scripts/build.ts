@@ -43,7 +43,7 @@ async function build() {
   let totalFiles = 0;
   let totalBytes = 0;
 
-  for (const name of ['index.html', 'LICENSE']) {
+  for (const name of ['index.html', 'handout.html', 'LICENSE']) {
     const src = path.join(ROOT, name);
     const dest = path.join(DIST, name);
     await copyFile(src, dest);

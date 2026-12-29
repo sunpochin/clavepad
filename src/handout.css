@@ -1,0 +1,545 @@
+/* 檔案用途：週課表講義頁（handout.html）專用精簡樣式，沿用 src/style.css 暖色打擊樂工作室設計權杖。所在層：樣式層。主要關聯：handout.html、src/style.css、src/handout.js。 */
+
+@layer components {
+  .handout-main {
+    display: grid;
+    gap: var(--space-4);
+    padding-block: var(--space-4) var(--space-6);
+    max-inline-size: 980px;
+  }
+
+  .brand-link {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    text-decoration: none;
+    color: inherit;
+  }
+
+  /* 分頁切換列：底線由 ::after border 繪製，確保強制色彩模式也能辨識選中狀態 */
+  .mode-tabs {
+    display: flex;
+    gap: var(--space-1);
+    overflow-x: auto;
+    border-bottom: 1px solid var(--line-hairline);
+    background: transparent;
+  }
+
+  .mode-tab {
+    position: relative;
+    flex: none;
+    border: 0;
+    background: transparent;
+    padding: 0.65rem 1.05rem;
+    min-block-size: 44px;
+    font-size: 0.94rem;
+    font-weight: 700;
+    color: var(--ink-secondary);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .mode-tab:hover {
+    color: var(--ink-primary);
+    background: rgba(239, 231, 216, 0.55);
+  }
+
+  .mode-tab[aria-selected="true"] {
+    color: var(--ink-primary);
+  }
+
+  .mode-tab[aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    border-block-end: 3px solid var(--accent-downbeat);
+  }
+
+  .mode-panel-inner {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  /* 示範預覽／錯誤橫幅 */
+  .handout-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: 0.7rem 0.95rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--line-strong);
+    background: var(--accent-conga-soft);
+    color: var(--ink-primary);
+    font-size: 0.88rem;
+  }
+
+  .handout-banner-error {
+    background: var(--danger-bg);
+    border-color: var(--danger-line);
+    color: var(--danger-ink);
+  }
+
+  /* 學生講義總覽卡片 */
+  .handout-hero {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-5);
+  }
+
+  .handout-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .handout-title {
+    font-size: clamp(1.3rem, 1.1rem + 1vw, 1.85rem);
+    font-weight: 800;
+    line-height: 1.25;
+    letter-spacing: -0.015em;
+  }
+
+  .handout-summary {
+    color: var(--ink-secondary);
+    white-space: pre-wrap;
+    max-inline-size: 68ch;
+  }
+
+  .demo-box {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--line-hairline);
+    border-inline-start: 4px solid var(--accent-clave);
+    background: var(--bg-canvas);
+  }
+
+  .demo-box-title {
+    font-size: 0.86rem;
+    font-weight: 800;
+    color: var(--accent-clave);
+  }
+
+  .demo-note {
+    font-size: 0.92rem;
+    color: var(--ink-primary);
+    white-space: pre-wrap;
+  }
+
+  .demo-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .demo-host-hint {
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    color: var(--ink-muted);
+    word-break: break-all;
+  }
+
+  .progress-row {
+    display: grid;
+    gap: 0.4rem;
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--line-hairline);
+  }
+
+  .progress-labels {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: var(--ink-secondary);
+  }
+
+  .handout-progress {
+    inline-size: 100%;
+    block-size: 10px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    overflow: hidden;
+    accent-color: var(--accent-clave);
+    background: var(--bg-inset);
+  }
+
+  .handout-progress::-webkit-progress-bar {
+    background: var(--bg-inset);
+    border-radius: var(--radius-pill);
+  }
+
+  .handout-progress::-webkit-progress-value {
+    background: var(--accent-clave);
+    border-radius: var(--radius-pill);
+  }
+
+  .handout-progress::-moz-progress-bar {
+    background: var(--accent-clave);
+    border-radius: var(--radius-pill);
+  }
+
+  /* 學生曲目卡片清單 */
+  .track-list {
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  .track-card {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    transition: background-color 140ms ease, border-color 140ms ease;
+  }
+
+  .track-card.is-done {
+    background: var(--bg-canvas);
+    border-color: var(--line-strong);
+  }
+
+  .track-card-head {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+  }
+
+  .track-index {
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    min-inline-size: 2.3rem;
+    block-size: 2.3rem;
+    border-radius: var(--radius-sm);
+    background: var(--ink-primary);
+    color: #fffdf8;
+    font-family: var(--font-mono);
+    font-weight: 800;
+    font-size: 0.92rem;
+  }
+
+  .track-card.is-done .track-index {
+    background: var(--accent-clave);
+  }
+
+  .track-main {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    display: grid;
+    gap: 0.45rem;
+  }
+
+  .track-title {
+    font-size: clamp(1rem, 0.95rem + 0.35vw, 1.18rem);
+    font-weight: 800;
+    line-height: 1.3;
+    word-break: break-word;
+  }
+
+  .track-card.is-done .track-title {
+    color: var(--ink-secondary);
+    text-decoration: line-through;
+    text-decoration-thickness: 1.5px;
+  }
+
+  .track-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .badge-focus-1-5 {
+    background: var(--accent-downbeat-soft);
+    color: var(--accent-downbeat);
+  }
+
+  .badge-focus-conga {
+    background: var(--accent-conga-soft);
+    color: var(--accent-conga);
+  }
+
+  .badge-focus-son-clave,
+  .badge-focus-rumba-clave {
+    background: var(--accent-clave-soft);
+    color: var(--accent-clave);
+  }
+
+  .badge-focus-all {
+    background: var(--accent-student-soft);
+    color: var(--accent-student);
+  }
+
+  .track-note {
+    padding: 0.6rem 0.8rem;
+    border-radius: var(--radius-sm);
+    background: var(--bg-subtle);
+    color: var(--ink-primary);
+    font-size: 0.92rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .track-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--line-hairline);
+  }
+
+  .done-check-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-block-size: 40px;
+    padding-inline-end: 0.5rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .done-check-label input[type="checkbox"] {
+    inline-size: 1.15rem;
+    block-size: 1.15rem;
+    accent-color: var(--accent-clave);
+    cursor: pointer;
+  }
+
+  .track-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .student-footer-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  /* 老師組表表單 */
+  .builder-card {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  .builder-grid {
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  @media (min-width: 680px) {
+    .builder-grid-2 {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.3rem;
+    min-inline-size: 0;
+  }
+
+  .field label {
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: var(--ink-primary);
+  }
+
+  .field-hint {
+    font-size: 0.78rem;
+    color: var(--ink-muted);
+  }
+
+  .field input,
+  .field select,
+  .field textarea,
+  .builder-add-input {
+    width: 100%;
+    min-block-size: 44px;
+    padding: 0.55rem 0.75rem;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    color: var(--ink-primary);
+    font-size: max(1rem, 1em);
+  }
+
+  .field input[aria-invalid="true"],
+  .field textarea[aria-invalid="true"],
+  .builder-add-input[aria-invalid="true"] {
+    border-color: var(--accent-downbeat);
+    background: var(--danger-bg);
+  }
+
+  .field textarea {
+    min-block-size: 4.5rem;
+    resize: vertical;
+  }
+
+  .builder-add-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    align-items: center;
+  }
+
+  .builder-add-input {
+    flex: 1 1 260px;
+    min-inline-size: 0;
+  }
+
+  .saved-songs-box {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border-radius: var(--radius-md);
+    background: var(--bg-canvas);
+    border: 1px solid var(--line-hairline);
+  }
+
+  .saved-songs-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .builder-track-list {
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  .builder-track-card {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border-radius: var(--radius-md);
+    background: var(--bg-canvas);
+    border: 1px solid var(--line-strong);
+  }
+
+  .builder-track-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  .builder-track-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    min-inline-size: 0;
+  }
+
+  .builder-track-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .builder-token-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: 0.45rem 0.65rem;
+    border-radius: var(--radius-sm);
+    background: var(--accent-clave-soft);
+    color: var(--accent-clave);
+    font-size: 0.82rem;
+    font-weight: 600;
+  }
+
+  .handout-empty {
+    padding: var(--space-5);
+    text-align: center;
+    color: var(--ink-muted);
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--radius-md);
+    font-size: 0.92rem;
+  }
+
+  .checkbox-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.86rem;
+    color: var(--ink-secondary);
+    cursor: pointer;
+    min-block-size: 36px;
+  }
+
+  .checkbox-inline input[type="checkbox"] {
+    inline-size: 1.1rem;
+    block-size: 1.1rem;
+    accent-color: var(--accent-clave);
+  }
+
+  .builder-export-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .handout-url-output {
+    width: 100%;
+    padding: 0.65rem 0.75rem;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--bg-canvas);
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    word-break: break-all;
+    resize: vertical;
+  }
+
+  .load-hash-details {
+    border-top: 1px solid var(--line-hairline);
+    padding-top: var(--space-3);
+  }
+
+  .load-hash-details summary {
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: var(--ink-secondary);
+    cursor: pointer;
+    min-block-size: 36px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .load-hash-body {
+    display: grid;
+    gap: var(--space-2);
+    margin-block-start: var(--space-2);
+  }
+
+  @media (pointer: coarse) {
+    .done-check-label {
+      min-block-size: 48px;
+    }
+
+    .builder-track-controls .btn {
+      min-block-size: 44px;
+      min-inline-size: 44px;
+    }
+  }
+}
