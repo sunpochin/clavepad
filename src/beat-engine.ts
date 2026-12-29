@@ -1,17 +1,86 @@
-/* 檔案用途：Salsa 節拍錨點內插、16 格半拍重音對映與 YouTube 鎖相平滑時鐘。所在層：純邏輯引擎（零外部依賴，可與 Dance Stamp 共用）。主要關聯：app.js、share-codec.js、audio-cue.js。 */
+/* 檔案用途：Salsa 節拍錨點內插、16 格半拍重音對映與 YouTube 鎖相平滑時鐘。所在層：純邏輯引擎（零外部依賴，可與 Dance Stamp 共用）。主要關聯：app.js、share-codec.ts、audio-cue.js。 */
+
+export type ClaveType = 'son' | 'rumba';
+export type ClaveDirection = '3-2' | '2-3' | 'none';
+export type AccentFilter = '1-5' | 'conga' | 'son-clave' | 'rumba-clave' | 'all';
+export type AccentPrimary = 'downbeat' | 'open' | 'slap' | 'clave' | null;
+
+export interface RawAnchor {
+  ms: number;
+  beats?: number;
+  clave?: string;
+}
+
+export interface BeatAnchor {
+  ms: number;
+  beats: 4 | 8;
+  clave: ClaveDirection;
+}
+
+export interface BeatMapInput {
+  anchors?: readonly RawAnchor[] | readonly BeatAnchor[] | null;
+  fallbackBpm?: number;
+  claveType?: ClaveType | string;
+}
+
+export interface BeatPosition {
+  outOfRange: boolean;
+  hasAnchors: boolean;
+  subStep: number;
+  beatNumber: number;
+  isHalfBeat: boolean;
+  stepLabel: string;
+  phaseInStep: number;
+  phraseIndex: number;
+  phraseBeats: 4 | 8;
+  localBpm: number;
+  clave: ClaveDirection;
+  claveType: ClaveType;
+  anchorIndex: number;
+}
+
+export interface AccentCell {
+  step: number;
+  label: string;
+  isHalfBeat: boolean;
+  active: boolean;
+  primary: AccentPrimary;
+  tags: string[];
+  symbol: string;
+}
+
+export interface SmoothClockOptions {
+  softThresholdMs?: number;
+  correctionGain?: number;
+}
+
+export interface SmoothClockState {
+  estimatedMs: number;
+  playing: boolean;
+  rate: number;
+  initialized: boolean;
+}
+
+export interface SmoothClock {
+  reset(timeMs?: number): void;
+  setPlaying(isPlaying: boolean, perfNowMs?: number, currentRate?: number): void;
+  sync(reportedMs: number, perfNowMs?: number, currentRate?: number): number;
+  read(perfNowMs?: number): number;
+  getState(): SmoothClockState;
+}
 
 export const DEFAULT_FALLBACK_BPM = 180;
 export const MIN_BPM = 60;
 export const MAX_BPM = 260;
 
 /** 16 格半拍顯示標籤（對應舞者數的 1–8 拍與每個反拍 &） */
-export const STEP_LABELS = [
+export const STEP_LABELS: readonly string[] = [
   '1', '1&', '2', '2&', '3', '3&', '4', '4&',
   '5', '5&', '6', '6&', '7', '7&', '8', '8&',
 ];
 
 /** Clave 擊點索引表（以 0..15 的 16 格半拍計算） */
-const CLAVE_HITS = {
+const CLAVE_HITS: Record<ClaveType, Record<'3-2' | '2-3', readonly number[]>> = {
   son: {
     '3-2': [0, 3, 6, 10, 12],   // 1, 2&, 4, 6, 7
     '2-3': [2, 4, 8, 11, 14],   // 2, 3, 5, 6&, 8
@@ -23,16 +92,14 @@ const CLAVE_HITS = {
 };
 
 /** Conga Tumbao 經典擊點：2/6 為清脆 Slap，4/4& 與 8/8& 為標誌性雙擊 Open Tone（pa-pa） */
-const CONGA_SLAP_STEPS = [2, 10];
-const CONGA_OPEN_STEPS = [6, 7, 14, 15];
+const CONGA_SLAP_STEPS: readonly number[] = [2, 10];
+const CONGA_OPEN_STEPS: readonly number[] = [6, 7, 14, 15];
 
 /**
  * 解析各種 YouTube 網址格式或裸 11 碼影片 ID。
  * 支援 watch?v=...&list=...、youtu.be/...、embed/...、shorts/...、music.youtube.com。
- * @param {string} input
- * @returns {string | null}
  */
-export function parseYouTubeId(input) {
+export function parseYouTubeId(input: unknown): string | null {
   if (typeof input !== 'string') return null;
   const trimmed = input.trim();
   if (!trimmed) return null;
@@ -40,7 +107,7 @@ export function parseYouTubeId(input) {
   const bareIdRe = /^[A-Za-z0-9_-]{11}$/;
   if (bareIdRe.test(trimmed)) return trimmed;
 
-  let url;
+  let url: URL;
   try {
     // 允許使用者貼上省略通訊協定的網址，例如 youtube.com/watch?v=...
     url = new URL(trimmed.includes('://') ? trimmed : `https://${trimmed}`);
@@ -49,7 +116,7 @@ export function parseYouTubeId(input) {
   }
 
   const host = url.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
-  let candidate = null;
+  let candidate: string | null = null;
 
   if (host === 'youtu.be') {
     candidate = url.pathname.split('/').filter(Boolean)[0] || null;
@@ -69,35 +136,31 @@ export function parseYouTubeId(input) {
 
 /**
  * 夾緊 BPM 至合理 Salsa 舞者計數範圍（60–260 拍/分）。
- * @param {number} bpm
- * @returns {number}
  */
-export function clampBpm(bpm) {
+export function clampBpm(bpm: unknown): number {
   if (typeof bpm !== 'number' || !Number.isFinite(bpm)) return DEFAULT_FALLBACK_BPM;
   return Math.min(MAX_BPM, Math.max(MIN_BPM, Math.round(bpm * 10) / 10));
 }
 
 /**
  * 清理、驗證並依時間排序節拍錨點陣列，同時去除重複毫秒點。
- * @param {Array<{ms:number, beats?:number, clave?:string}>} anchors
- * @returns {Array<{ms:number, beats:4|8, clave:'3-2'|'2-3'|'none'}>}
  */
-export function normalizeAnchors(anchors) {
+export function normalizeAnchors(anchors: unknown): BeatAnchor[] {
   if (!Array.isArray(anchors)) return [];
-  const valid = [];
+  const valid: BeatAnchor[] = [];
   for (const raw of anchors) {
     if (!raw || typeof raw !== 'object') continue;
     const ms = Number(raw.ms);
     if (!Number.isFinite(ms) || ms < 0) continue;
     const roundedMs = Math.round(ms);
-    const beats = raw.beats === 4 ? 4 : 8;
-    const clave = raw.clave === '2-3' || raw.clave === 'none' ? raw.clave : '3-2';
+    const beats: 4 | 8 = raw.beats === 4 ? 4 : 8;
+    const clave: ClaveDirection = raw.clave === '2-3' || raw.clave === 'none' ? raw.clave : '3-2';
     valid.push({ ms: roundedMs, beats, clave });
   }
   valid.sort((a, b) => a.ms - b.ms);
 
   // 同一個時間戳只保留後一筆，避免分段內插除以 0
-  const deduped = [];
+  const deduped: BeatAnchor[] = [];
   for (const item of valid) {
     if (deduped.length > 0 && deduped[deduped.length - 1].ms === item.ms) {
       deduped[deduped.length - 1] = item;
@@ -112,12 +175,10 @@ export function normalizeAnchors(anchors) {
  * 依目前播放毫秒數，透過分段線性內插算出拍點、半拍與 Clave 方向。
  * - 真人樂團會慢慢漂拍，或遇到 4 拍過門翻拍，因此不在整首歌共用單一 BPM。
  * - 有 2 筆以上錨點時，首尾外最多只外推 1 個樂句，超出則誠實回報 outOfRange。
- * @param {{anchors?:Array<any>, fallbackBpm?:number, claveType?:'son'|'rumba'}} beatMap
- * @param {number} timeMs
  */
-export function evaluateBeatPosition(beatMap, timeMs) {
+export function evaluateBeatPosition(beatMap: BeatMapInput | null | undefined, timeMs: number): BeatPosition {
   const anchors = normalizeAnchors(beatMap?.anchors || []);
-  const claveType = beatMap?.claveType === 'rumba' ? 'rumba' : 'son';
+  const claveType: ClaveType = beatMap?.claveType === 'rumba' ? 'rumba' : 'son';
   const fallbackBpm = clampBpm(beatMap?.fallbackBpm);
 
   if (anchors.length === 0 || !Number.isFinite(timeMs)) {
@@ -172,8 +233,8 @@ export function evaluateBeatPosition(beatMap, timeMs) {
   let segIndex = -1;
   let segStartMs = 0;
   let segEndMs = 0;
-  let segBeats = 8;
-  let clave = '3-2';
+  let segBeats: 4 | 8 = 8;
+  let clave: ClaveDirection = '3-2';
   let phraseOffset = 0;
 
   if (timeMs < first.ms) {
@@ -272,11 +333,8 @@ export function evaluateBeatPosition(beatMap, timeMs) {
 
 /**
  * 計算每個錨點區段對應的預估 BPM（供老師編輯列表核對）。
- * @param {Array<{ms:number, beats:4|8, clave:'3-2'|'2-3'|'none'}>} anchors
- * @param {number} index
- * @returns {number | null}
  */
-export function getSegmentBpm(anchors, index) {
+export function getSegmentBpm(anchors: readonly BeatAnchor[], index: number): number | null {
   if (index < 0 || index >= anchors.length - 1) return null;
   const curr = anchors[index];
   const next = anchors[index + 1];
@@ -287,13 +345,14 @@ export function getSegmentBpm(anchors, index) {
 
 /**
  * 產生 16 格半拍的重音濾鏡表，讓視覺區「做減法」精準配合老師當下講解的那一層。
- * @param {'1-5'|'conga'|'son-clave'|'rumba-clave'|'all'} filter
- * @param {'son'|'rumba'} claveType
- * @param {'3-2'|'2-3'|'none'} claveDir
  */
-export function getAccentMap(filter, claveType = 'son', claveDir = '3-2') {
-  const safeClaveType = claveType === 'rumba' ? 'rumba' : 'son';
-  const effectiveDir = claveDir === '2-3' ? '2-3' : '3-2';
+export function getAccentMap(
+  filter: AccentFilter | string,
+  claveType: ClaveType | string = 'son',
+  claveDir: ClaveDirection | string = '3-2',
+): AccentCell[] {
+  const safeClaveType: ClaveType = claveType === 'rumba' ? 'rumba' : 'son';
+  const effectiveDir: '3-2' | '2-3' = claveDir === '2-3' ? '2-3' : '3-2';
   const showClave = claveDir !== 'none';
 
   const sonHits = new Set(showClave ? CLAVE_HITS.son[effectiveDir] : []);
@@ -302,12 +361,11 @@ export function getAccentMap(filter, claveType = 'son', claveDir = '3-2') {
   const congaSlaps = new Set(CONGA_SLAP_STEPS);
   const congaOpens = new Set(CONGA_OPEN_STEPS);
 
-  /** @type {Array<{step:number, label:string, isHalfBeat:boolean, active:boolean, primary:string|null, tags:string[], symbol:string}>} */
-  const map = [];
+  const map: AccentCell[] = [];
 
   for (let step = 0; step < 16; step++) {
-    const tags = [];
-    let primary = null;
+    const tags: string[] = [];
+    let primary: AccentPrimary = null;
     let symbol = '';
 
     const isDownbeat = step === 0 || step === 8;
@@ -385,13 +443,12 @@ export function getAccentMap(filter, claveType = 'son', claveDir = '3-2') {
  * - 大誤差（>= 280ms，例如手動拖進度條或 A-B 跳轉）立即硬貼齊。
  * - 暫停或緩衝時立即凍結，絕不讓本地時鐘空轉跑掉。
  */
-export function createSmoothClock(options = {}) {
+export function createSmoothClock(options: SmoothClockOptions = {}): SmoothClock {
   const softThresholdMs = options.softThresholdMs ?? 280;
   const correctionGain = options.correctionGain ?? 0.25;
 
   let estimatedMs = 0;
-  /** @type {number | null} */
-  let lastPerfMs = null;
+  let lastPerfMs: number | null = null;
   let playing = false;
   let rate = 1;
   let initialized = false;
@@ -450,10 +507,8 @@ export function createSmoothClock(options = {}) {
 
 /**
  * 格式化毫秒為 mm:ss.d（預設）或 mm:ss.mmm。
- * @param {number} ms
- * @param {boolean} [showMillis]
  */
-export function formatTimeMs(ms, showMillis = false) {
+export function formatTimeMs(ms: number, showMillis: boolean = false): string {
   const safe = Math.max(0, Number.isFinite(ms) ? ms : 0);
   const totalSeconds = Math.floor(safe / 1000);
   const minutes = Math.floor(totalSeconds / 60);
@@ -466,10 +521,8 @@ export function formatTimeMs(ms, showMillis = false) {
 
 /**
  * 解析使用者輸入的時間字串（支援 "1:23.4"、"83.4"、"01:23"）。
- * @param {string} str
- * @returns {number | null}
  */
-export function parseTimeString(str) {
+export function parseTimeString(str: unknown): number | null {
   if (typeof str !== 'string') return null;
   const trimmed = str.trim();
   if (!trimmed) return null;

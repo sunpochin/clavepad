@@ -1,25 +1,32 @@
 /* 檔案用途：純播放速度控制模組（夾限、0.05× 四捨五入、YouTube 固定檔位貼齊與步進）。所在層：純邏輯工具（零 DOM 相依）。主要關聯：src/app.js、tests/speed-control.test.ts。 */
 
+export type PlaybackMode = 'local' | 'youtube';
+
+export interface AppliedSpeedResult {
+  requestedRate: number;
+  appliedRate: number;
+  snapped: boolean;
+  note: string;
+}
+
 export const SPEED_MIN = 0.25;
 export const SPEED_MAX = 2.0;
 export const SPEED_STEP = 0.05;
 
 /** Salsa 常用速度快捷鍵（特別納入 0.85×／0.90× 黃金練耳區間） */
-export const QUICK_SPEED_PRESETS = Object.freeze([0.5, 0.75, 0.85, 0.9, 1, 1.25]);
+export const QUICK_SPEED_PRESETS: readonly number[] = Object.freeze([0.5, 0.75, 0.85, 0.9, 1, 1.25]);
 
 /** YouTube IFrame API 尚未回報可用檔位時的標準預設清單 */
-export const DEFAULT_YOUTUBE_RATES = Object.freeze([0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]);
+export const DEFAULT_YOUTUBE_RATES: readonly number[] = Object.freeze([0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]);
 
 /**
  * 清理並排序可用倍速陣列；無有效項目時回退預設 YouTube 檔位。
- * @param {readonly number[] | null | undefined} availableRates
- * @returns {number[]}
  */
-function normalizeAvailableRates(availableRates) {
+function normalizeAvailableRates(availableRates: readonly number[] | null | undefined): number[] {
   if (!Array.isArray(availableRates)) {
     return [...DEFAULT_YOUTUBE_RATES];
   }
-  const unique = new Set();
+  const unique = new Set<number>();
   for (const rate of availableRates) {
     if (typeof rate === 'number' && Number.isFinite(rate) && rate > 0) {
       unique.add(rate);
@@ -34,10 +41,8 @@ function normalizeAvailableRates(availableRates) {
 /**
  * 將播放速度夾限於 [0.25, 2.0] 並對齊最近的 0.05×。
  * 先乘以步進倒數（20）再取整，避開二進位浮點數（例如 0.8500000000000001）誤差。
- * @param {unknown} rate
- * @returns {number}
  */
-export function clampSpeed(rate) {
+export function clampSpeed(rate: unknown): number {
   const num = typeof rate === 'number'
     ? rate
     : (typeof rate === 'string' && rate.trim() !== '' ? Number(rate) : NaN);
@@ -52,10 +57,8 @@ export function clampSpeed(rate) {
 
 /**
  * 格式化速度標籤（固定兩位小數＋乘號，例如 '0.85×'、'1.00×'）。
- * @param {unknown} rate
- * @returns {string}
  */
-export function formatSpeedLabel(rate) {
+export function formatSpeedLabel(rate: unknown): string {
   return `${clampSpeed(rate).toFixed(2)}×`;
 }
 
@@ -63,12 +66,12 @@ export function formatSpeedLabel(rate) {
  * 依播放模式解析實際套用的速度與誠實提示訊息。
  * - local：保留連續 0.05× 微調並啟用原音高保護（preservesPitch）
  * - youtube：貼齊播放器回報的離散檔位；若與請求值相差 >= 0.01，明確告知已貼齊
- * @param {unknown} requestedRate
- * @param {'local' | 'youtube'} mode
- * @param {readonly number[] | null | undefined} [availableRates]
- * @returns {{ requestedRate: number, appliedRate: number, snapped: boolean, note: string }}
  */
-export function resolveAppliedSpeed(requestedRate, mode, availableRates) {
+export function resolveAppliedSpeed(
+  requestedRate: unknown,
+  mode: PlaybackMode,
+  availableRates?: readonly number[] | null,
+): AppliedSpeedResult {
   const clamped = clampSpeed(requestedRate);
   if (mode === 'local') {
     return {
@@ -107,13 +110,13 @@ export function resolveAppliedSpeed(requestedRate, mode, availableRates) {
 /**
  * 依方向步進播放速度（direction: -1 降速、+1 加速）。
  * YouTube 模式直接跳至嚴格較高／較低的下一個離散檔位，避免卡在同一檔位。
- * @param {unknown} currentRate
- * @param {number} direction
- * @param {'local' | 'youtube'} mode
- * @param {readonly number[] | null | undefined} [availableRates]
- * @returns {number}
  */
-export function stepSpeed(currentRate, direction, mode, availableRates) {
+export function stepSpeed(
+  currentRate: unknown,
+  direction: number,
+  mode: PlaybackMode,
+  availableRates?: readonly number[] | null,
+): number {
   const dir = direction < 0 ? -1 : direction > 0 ? 1 : 0;
   if (dir === 0) {
     return mode === 'local'

@@ -1,6 +1,16 @@
 /* 檔案用途：集中管理 ClavePad 的外部連結、法律頁面路徑與選用贊助連結白名單驗證。所在層：前端設定層。主要關聯：index.html、src/app.js、privacy.html、terms.html。 */
 
-export const SITE_CONFIG = Object.freeze({
+export interface SiteConfig {
+  readonly repoUrl: string;
+  readonly issuesUrl: string;
+  readonly licenseUrl: string;
+  readonly privacyUrl: string;
+  readonly termsUrl: string;
+  readonly sponsorUrl: string;
+  readonly sponsorLabel: string;
+}
+
+export const SITE_CONFIG: SiteConfig = Object.freeze({
   repoUrl: 'https://github.com/sunpochin/clavepad',
   issuesUrl: 'https://github.com/sunpochin/clavepad/issues',
   licenseUrl: '/LICENSE',
@@ -14,10 +24,8 @@ export const SITE_CONFIG = Object.freeze({
 
 /**
  * 僅允許有效的 HTTPS 贊助連結，防止設定誤填 http:、javascript:、data: 或畸形字串造成安全風險。
- * @param {unknown} rawUrl
- * @returns {string | null}
  */
-export function getSafeSponsorUrl(rawUrl) {
+export function getSafeSponsorUrl(rawUrl: unknown): string | null {
   if (typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
   if (!trimmed) return null;

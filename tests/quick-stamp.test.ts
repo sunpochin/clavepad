@@ -50,7 +50,7 @@ describe('decideTagChipAction', () => {
 
 describe('buildInstantStampNote', () => {
   test('涵蓋全部 5 個允許標籤並嚴格通過 v: 1 validateDocument()', () => {
-    expect(Object.keys(DEFAULT_STAMP_LABELS)).toEqual(ALLOWED_TAGS);
+    expect(Object.keys(DEFAULT_STAMP_LABELS)).toEqual([...ALLOWED_TAGS]);
 
     for (const tag of ALLOWED_TAGS) {
       const note = buildInstantStampNote({

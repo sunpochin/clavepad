@@ -33,6 +33,7 @@ import {
   sanitizeVideoTitle,
 } from '../extension/bridge.js';
 import { buildExtension, validateExtensionManifest } from '../scripts/build-extension.ts';
+import { transpileTypeScript } from '../scripts/build.ts';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 
@@ -258,12 +259,12 @@ describe('Manifest V3 安全邊界與建置產物驗證', () => {
         expect(info.isFile()).toBe(true);
       }
 
-      // 確認單一來源完全一致，無分叉複製漂移
-      const srcEngine = await readFile(path.join(ROOT, 'src', 'beat-engine.js'), 'utf8');
+      // 確認單一來源轉譯輸出完全一致，無分叉複製漂移
+      const srcEngine = transpileTypeScript(await readFile(path.join(ROOT, 'src', 'beat-engine.ts'), 'utf8'));
       const outEngine = await readFile(path.join(tmpOut, 'beat-engine.js'), 'utf8');
       expect(outEngine).toBe(srcEngine);
 
-      const srcCodec = await readFile(path.join(ROOT, 'src', 'share-codec.js'), 'utf8');
+      const srcCodec = transpileTypeScript(await readFile(path.join(ROOT, 'src', 'share-codec.ts'), 'utf8'));
       const outCodec = await readFile(path.join(tmpOut, 'share-codec.js'), 'utf8');
       expect(outCodec).toBe(srcCodec);
 
@@ -484,7 +485,10 @@ describe('PR #19 審查問題回歸測試', () => {
     const storageData: Record<string, any> = {};
     const setCalls: Array<{ key: string; value: any }> = [];
     let failNextSet = false;
-    let deferredGet: { key: string; resolve: (val: Record<string, any>) => void } | null = null;
+    // 用容器物件承載非同步 callback 寫入的 deferred handle，避免 TS 控制流誤判恆為 null
+    const deferredGet: { current: { key: string; resolve: (val: Record<string, any>) => void } | null } = {
+      current: null,
+    };
     let deferNextKey: string | null = null;
 
     const vidA = 'OYtHvS7n7ic';
@@ -619,7 +623,7 @@ describe('PR #19 審查問題回歸測試', () => {
               if (deferNextKey === key) {
                 deferNextKey = null;
                 return new Promise<Record<string, any>>((resolve) => {
-                  deferredGet = { key, resolve };
+                  deferredGet.current = { key, resolve };
                 });
               }
               return { [key]: storageData[key] };
@@ -689,7 +693,7 @@ describe('PR #19 審查問題回歸測試', () => {
       fakeWindow.location.href = `https://www.youtube.com/watch?v=${vidB}`;
       emitMap(docListeners, 'yt-navigate-finish');
       await flush(10);
-      expect(deferredGet?.key).toBe(formatStorageKey(vidB));
+      expect(deferredGet.current?.key).toBe(formatStorageKey(vidB));
 
       const claveTypeBtn = root.findAll((el) => el.tagName === 'BUTTON' && (el.textContent === 'Son' || el.textContent === 'Rumba'))[0];
       claveTypeBtn.click();
@@ -698,7 +702,7 @@ describe('PR #19 審查問題回歸測試', () => {
       expect(setCalls).toHaveLength(0);
 
       // 完成影片 B 讀取後，確認切歌已將 EQ 退回原音且未關閉 AudioContext
-      deferredGet!.resolve({ [formatStorageKey(vidB)]: storageData[formatStorageKey(vidB)] });
+      deferredGet.current!.resolve({ [formatStorageKey(vidB)]: storageData[formatStorageKey(vidB)] });
       await flush(20);
       expect(findBtn('原音').attrs['aria-pressed']).toBe('true');
       expect(audioCtx.gainNodes[0].gain.value).toBe(1);

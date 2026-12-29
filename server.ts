@@ -4,8 +4,10 @@ import path from 'node:path';
 
 const PORT = Number(process.env.PORT || 4173);
 const ROOT = path.resolve(import.meta.dir);
+// 本地開發即時轉譯 src/*.ts -> .js，讓瀏覽器維持原生 <script type="module" src="/src/*.js"> 載入
+const tsTranspiler = new Bun.Transpiler({ loader: 'ts', target: 'browser' });
 
-const MIME = {
+const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -58,11 +60,25 @@ const server = Bun.serve({
     if (!filePath) {
       return new Response('Forbidden', { status: 403, headers: HEADERS });
     }
+    const ext = path.extname(filePath).toLowerCase();
     const file = Bun.file(filePath);
     if (!(await file.exists())) {
+      // 請求 /src/*.js 但磁碟上已遷移為 .ts 時，即時轉譯為瀏覽器 ES Module
+      if (ext === '.js') {
+        const tsPath = `${filePath.slice(0, -3)}.ts`;
+        if (tsPath.startsWith(ROOT + path.sep) && (await Bun.file(tsPath).exists())) {
+          const compiled = tsTranspiler.transformSync(await Bun.file(tsPath).text());
+          return new Response(compiled, {
+            status: 200,
+            headers: {
+              ...HEADERS,
+              'Content-Type': 'text/javascript; charset=utf-8',
+            },
+          });
+        }
+      }
       return new Response('Not found', { status: 404, headers: HEADERS });
     }
-    const ext = path.extname(filePath).toLowerCase();
     const contentType = path.basename(filePath) === 'LICENSE'
       ? 'text/plain; charset=utf-8'
       : MIME[ext] || 'application/octet-stream';
