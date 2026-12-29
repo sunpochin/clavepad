@@ -1,0 +1,374 @@
+<!doctype html>
+<!-- 檔案用途：ClavePad 主頁面語意結構（雙引擎播放器、16 格減法視覺層、盲聽毛玻璃、三層共筆與分享視窗）。所在層：HTML 入口。主要關聯：src/style.css、src/app.js。 -->
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ClavePad · Salsa YouTube 重音共筆</title>
+  <meta name="description" content="零後端 Salsa YouTube 重音視覺化與三層透明貼紙共筆工具：支援 Conga、Son／Rumba Clave 濾鏡、盲聽毛玻璃對答案、4 拍過門錨點與本機音檔備援。">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231E1814'/%3E%3Cpath d='M9 22L23 10' stroke='%23E3B34C' stroke-width='3.5' stroke-linecap='round'/%3E%3Cpath d='M9 14L20 23' stroke='%23C84326' stroke-width='3.5' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/src/style.css">
+  <script type="module" src="/src/app.js"></script>
+</head>
+<body>
+  <a class="skip-link visually-hidden" href="#main-content">跳到主要內容</a>
+
+  <header class="site-header">
+    <div class="shell header-inner">
+      <div class="brand-block">
+        <p class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
+            <rect width="28" height="28" rx="7" fill="currentColor" opacity="0.08"></rect>
+            <line x1="6" y1="20" x2="22" y2="8" stroke="#C84326" stroke-width="3" stroke-linecap="round"></line>
+            <line x1="7" y1="11" x2="18" y2="21" stroke="#0E6F6C" stroke-width="3" stroke-linecap="round"></line>
+          </svg>
+        </p>
+        <div>
+          <h1 class="site-title">ClavePad</h1>
+          <p class="site-subtitle">Salsa YouTube 重音共筆 · 減法視覺與三層透明貼紙</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <div class="identity-pill" role="group" aria-label="目前編輯身分">
+          <button type="button" id="role-teacher" class="chip-btn" aria-pressed="false">老師</button>
+          <button type="button" id="role-student" class="chip-btn" aria-pressed="true">學生</button>
+        </div>
+        <div class="author-wrap">
+          <label class="visually-hidden" for="author-name">署名</label>
+          <input id="author-name" type="text" maxlength="60" placeholder="我的署名" autocomplete="nickname">
+        </div>
+        <button type="button" id="open-share-btn" class="btn btn-primary">分享／匯入共筆</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="shell main-layout" tabindex="-1">
+    <!-- 單一 polite 狀態通知列 -->
+    <div class="status-strip">
+      <p id="status-message" role="status" aria-live="polite" aria-atomic="true">已載入預載歌曲。可切換歌曲、開啟盲聽遮罩或貼上自己的 YouTube 連結。</p>
+      <span id="save-badge" class="save-badge">本機已儲存</span>
+    </div>
+
+    <!-- 選歌與載入列 -->
+    <section class="card loader-card" aria-labelledby="loader-heading">
+      <div class="loader-top">
+        <h2 id="loader-heading" class="section-label">載入曲目</h2>
+        <form id="yt-load-form" class="url-form">
+          <label for="yt-url-input" class="visually-hidden">貼上 YouTube 網址或影片 ID</label>
+          <input id="yt-url-input" type="text" inputmode="url" placeholder="貼上 YouTube 網址（例如 watch?v=... 或 youtu.be/...）">
+          <button type="submit" class="btn">載入影片</button>
+        </form>
+        <label class="btn btn-subtle file-label" for="local-media-input">
+          改用本機音檔
+          <input id="local-media-input" type="file" accept="audio/*,video/*,.mp3,.m4a,.wav,.mp4,.mov,.webm" hidden>
+        </label>
+      </div>
+
+      <div class="preset-strip" role="group" aria-label="實測 4 首 Salsa 曲目">
+        <span class="preset-caption">實測曲目：</span>
+        <div id="preset-list" class="preset-list"></div>
+      </div>
+    </section>
+
+    <!-- 雙欄主舞台：左（播放器＋視覺層＋打拍器），右（三層共筆流） -->
+    <div class="workspace-grid">
+      <div class="stage-column">
+        <!-- 播放器區 -->
+        <section class="card player-card" aria-labelledby="song-title-heading">
+          <div class="song-header">
+            <div class="song-meta">
+              <h2 id="song-title-heading" class="song-title">CALLE VAPOR - NOCHECITA</h2>
+              <p id="song-subtitle" class="song-subtitle">YouTube 雙引擎模式 · 可隨時切換本機音檔</p>
+            </div>
+            <span id="engine-badge" class="badge badge-yt">YouTube 嵌入</span>
+          </div>
+
+          <!-- YouTube 錯誤／無法嵌入診斷提示 -->
+          <div id="player-error-banner" class="error-banner" role="alert" hidden>
+            <div class="error-banner-body">
+              <strong id="player-error-title">無法在網頁內直接播放這支 YouTube 影片</strong>
+              <p id="player-error-detail"></p>
+            </div>
+            <div class="error-banner-actions">
+              <a id="player-error-yt-link" class="btn btn-subtle" href="https://www.youtube.com/" target="_blank" rel="noopener noreferrer">前往 YouTube 開啟</a>
+              <button type="button" id="player-error-local-btn" class="btn btn-primary">選本機音檔繼續套用</button>
+            </div>
+          </div>
+
+          <div class="media-stage" id="media-stage">
+            <div id="yt-player-mount" class="yt-mount"></div>
+            <video id="local-media-player" class="local-media" controls playsinline preload="metadata" hidden></video>
+          </div>
+
+          <!-- 播放與 A-B 循環大按鈕控制列 -->
+          <div class="transport-bar">
+            <div class="transport-main">
+              <button type="button" id="play-pause-btn" class="btn btn-primary btn-transport">播放</button>
+              <button type="button" id="prev-phrase-btn" class="btn" title="跳回上一個 8 拍（[）">上 8 拍</button>
+              <output id="current-time-readout" class="time-readout" aria-live="off">0:00.0</output>
+            </div>
+
+            <div class="loop-controls" role="group" aria-label="A-B 循環控制">
+              <button type="button" id="set-a-btn" class="btn">設 A</button>
+              <button type="button" id="set-b-btn" class="btn">設 B</button>
+              <button type="button" id="toggle-loop-btn" class="btn" aria-pressed="false">循環關</button>
+              <button type="button" id="clear-loop-btn" class="btn btn-ghost">清除</button>
+              <span id="loop-range-readout" class="loop-readout">未設區間</span>
+            </div>
+          </div>
+
+          <div class="speed-bar">
+            <span class="speed-label">播放速度</span>
+            <div id="speed-buttons" class="speed-buttons" role="group" aria-label="播放速度"></div>
+            <span id="speed-note" class="hint-inline">YouTube 僅提供影片回報的固定檔位</span>
+          </div>
+        </section>
+
+        <!-- 減法重音視覺化層 -->
+        <section class="card visualizer-card" aria-labelledby="visualizer-heading">
+          <div class="viz-header">
+            <div class="viz-title-group">
+              <h2 id="visualizer-heading" class="section-label">重音視覺貼紙</h2>
+              <span id="clave-dir-badge" class="badge badge-clave">Son · 2-3</span>
+              <span id="bpm-readout" class="meta-mono">168 BPM</span>
+              <span id="phrase-readout" class="meta-mono">第 1 句</span>
+            </div>
+            <div class="viz-peek-actions">
+              <button type="button" id="blind-toggle-btn" class="btn" aria-pressed="false">盲聽遮罩</button>
+              <button type="button" id="pattern-preview-btn" class="btn btn-subtle" aria-pressed="false">試聽拍型</button>
+            </div>
+          </div>
+
+          <!-- 教學濾鏡：減法設計 -->
+          <div class="filter-bar" role="group" aria-label="教學重音濾鏡">
+            <button type="button" class="filter-btn" data-filter="1-5" aria-pressed="false">只看 1 &amp; 5</button>
+            <button type="button" class="filter-btn" data-filter="conga" aria-pressed="true">Conga（2/6 + 4/4&amp; 8/8&amp;）</button>
+            <button type="button" class="filter-btn" data-filter="son-clave" aria-pressed="false">Son Clave</button>
+            <button type="button" class="filter-btn" data-filter="rumba-clave" aria-pressed="false">Rumba Clave</button>
+            <button type="button" class="filter-btn" data-filter="all" aria-pressed="false">全 8 拍層次</button>
+          </div>
+
+          <!-- 16 格半拍舞台 + 毛玻璃盲聽遮罩 -->
+          <div class="beat-stage-wrap" id="beat-stage-wrap">
+            <div class="beat-readout-row">
+              <div class="big-count" id="big-beat-number" aria-live="off">—</div>
+              <div class="beat-status-copy">
+                <p id="beat-legend-text" class="beat-legend">目前濾鏡：<strong>Conga Tumbao</strong> — 實心圓 ● 代表 Open Tone 雙擊（4/4&amp;、8/8&amp;），空心圓 ○ 代表 Slap（2、6）。</p>
+                <p id="beat-range-hint" class="beat-range-hint"></p>
+              </div>
+            </div>
+
+            <div class="beat-grid" id="beat-grid" role="img" aria-label="16 格半拍 Salsa 重音格"></div>
+
+            <!-- 盲聽毛玻璃（Peek to Check）：按住掀開偷看對答案 -->
+            <button type="button" id="blind-veil" class="blind-veil" hidden aria-label="盲聽遮罩已啟用，按住暫時掀開查看重音">
+              <span class="blind-veil-title">盲聽模式進行中</span>
+              <span class="blind-veil-sub">先純聽音樂踩步 · 按住這裡（或按住 P 鍵）掀開對答案</span>
+            </button>
+          </div>
+
+          <!-- 可選輕量提示音列 -->
+          <div class="cue-bar">
+            <label class="switch-label" for="audio-cue-toggle">
+              <input id="audio-cue-toggle" type="checkbox">
+              播放時疊加輕量提示音
+            </label>
+            <label class="inline-range" for="audio-cue-volume">
+              音量
+              <input id="audio-cue-volume" type="range" min="0" max="100" value="45">
+            </label>
+            <label class="inline-range" for="audio-cue-offset">
+              對拍微調
+              <input id="audio-cue-offset" type="range" min="-150" max="150" step="10" value="0">
+              <output id="audio-cue-offset-out" for="audio-cue-offset">0 ms</output>
+            </label>
+          </div>
+        </section>
+
+        <!-- 一分鐘老師打拍工作區（可收合） -->
+        <details class="card tapper-card" id="tapper-details">
+          <summary class="tapper-summary">
+            <span class="tapper-summary-title">老師打拍工作區（節拍底圖層）</span>
+            <span id="anchor-count-badge" class="meta-mono">4 個錨點</span>
+          </summary>
+
+          <div class="tapper-body">
+            <p class="tapper-intro">不必標完整首歌！只針對課堂要練的 20–40 秒，邊聽邊按空白鍵外的 <strong>T 鍵</strong>點第 1 拍；遇到 4 拍過門翻邊就按 <strong>4 鍵</strong>，系統自動做分段內插抗漂拍。</p>
+
+            <div class="tapper-controls">
+              <button type="button" id="tap-downbeat-btn" class="btn btn-primary">點第 1 拍 (T)</button>
+              <button type="button" id="tap-bridge-btn" class="btn">標 4 拍過門／翻拍 (4)</button>
+              <button type="button" id="quick-grid-btn" class="btn btn-subtle">依 BPM 鋪 4 句起點</button>
+              <button type="button" id="clear-anchors-btn" class="btn btn-ghost">清空錨點</button>
+            </div>
+
+            <div class="tapper-settings">
+              <label for="clave-type-select">
+                歌曲 Clave 類型
+                <select id="clave-type-select">
+                  <option value="son">Son Clave（1, 2&amp;, 4 / 6, 7）</option>
+                  <option value="rumba">Rumba Clave（延後半拍 4&amp; / 8&amp;）</option>
+                </select>
+              </label>
+              <label for="fallback-bpm-input">
+                預設速度（單錨點外推用 BPM）
+                <input id="fallback-bpm-input" type="number" min="60" max="260" step="1" value="168">
+              </label>
+            </div>
+
+            <ul id="anchor-list" class="anchor-list" aria-label="節拍錨點列表"></ul>
+          </div>
+        </details>
+      </div>
+
+      <!-- 右欄：三層透明貼紙共筆面板 -->
+      <aside class="card notes-column" aria-labelledby="notes-heading">
+        <div class="notes-header">
+          <div>
+            <h2 id="notes-heading" class="section-label">三層時間軸共筆</h2>
+            <p class="notes-sub">點時間跳轉 · 點「循環」直接練那一段 · 老師層預設唯讀</p>
+          </div>
+          <label class="unlock-teacher-label" id="unlock-teacher-wrap" hidden>
+            <input type="checkbox" id="unlock-teacher-checkbox">
+            編輯老師層
+          </label>
+        </div>
+
+        <!-- 新增筆記表單 -->
+        <form id="note-form" class="note-form">
+          <div class="note-form-row">
+            <label for="note-start-input">起點</label>
+            <input id="note-start-input" type="text" placeholder="0:12.0" aria-label="筆記起點時間">
+            <button type="button" id="grab-time-btn" class="btn btn-subtle">抓目前時間 (N)</button>
+            <label for="note-end-input">終點（選填）</label>
+            <input id="note-end-input" type="text" placeholder="留白=時間點" aria-label="筆記終點時間（選填）">
+          </div>
+
+          <div class="note-form-row">
+            <div class="tag-picker" role="group" aria-label="選擇筆記標籤" id="note-tag-picker">
+              <button type="button" class="tag-chip" data-tag="conga" aria-pressed="true">Conga</button>
+              <button type="button" class="tag-chip" data-tag="clave" aria-pressed="false">Clave</button>
+              <button type="button" class="tag-chip" data-tag="move" aria-pressed="false">動作</button>
+              <button type="button" class="tag-chip" data-tag="break" aria-pressed="false">斷拍</button>
+              <button type="button" class="tag-chip" data-tag="tip" aria-pressed="false">提醒</button>
+            </div>
+            <button type="button" id="apply-loop-to-note-btn" class="btn btn-ghost">帶入 A-B</button>
+          </div>
+
+          <div class="note-form-row note-submit-row">
+            <label for="note-text-input" class="visually-hidden">筆記內容</label>
+            <textarea id="note-text-input" rows="2" maxlength="1000" placeholder="寫下聽到的鼓點、腳步提醒或卡關問題…"></textarea>
+            <button type="submit" id="note-submit-btn" class="btn btn-primary">加入筆記</button>
+          </div>
+          <p id="note-target-hint" class="hint-inline">將新增至：我的筆記層（學生）</p>
+        </form>
+
+        <!-- 篩選區 -->
+        <search class="notes-filter-bar" aria-label="篩選共筆筆記">
+          <div class="filter-group">
+            <label for="layer-filter-select">圖層</label>
+            <select id="layer-filter-select">
+              <option value="all">全部圖層</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <label for="tag-filter-select">標籤</label>
+            <select id="tag-filter-select">
+              <option value="all">全部標籤</option>
+              <option value="conga">Conga</option>
+              <option value="clave">Clave</option>
+              <option value="move">動作</option>
+              <option value="break">斷拍</option>
+              <option value="tip">提醒</option>
+            </select>
+          </div>
+        </search>
+
+        <!-- 筆記清單 -->
+        <ol id="notes-list" class="notes-list" aria-label="時間軸共筆清單"></ol>
+      </aside>
+    </div>
+
+    <!-- 快捷鍵與隱私說明 -->
+    <footer class="site-footer shell-inline">
+      <p class="footer-shortcuts">
+        快捷鍵：<kbd>Space</kbd> 播／停 · <kbd>P</kbd> 按住偷看盲聽 · <kbd>A</kbd>／<kbd>B</kbd> 設區間 · <kbd>L</kbd> 循環 · <kbd>N</kbd> 抓時間記筆記 · <kbd>T</kbd> 點第 1 拍 · <kbd>4</kbd> 標 4 拍過門
+      </p>
+      <p class="footer-meta">
+        零後端、免帳號：筆記僅存於你的瀏覽器。嵌入播放時會連線 YouTube；本專案採 <strong>MIT 程式碼授權</strong>，JSON 共筆格式採 <strong>CC0 1.0</strong>，與 Dance Stamp 獨立運作。
+      </p>
+    </footer>
+  </main>
+
+  <!-- 原生 Modal Dialog：分享壓縮網址 & 非破壞性匯入合併 -->
+  <dialog id="share-dialog" closedby="any" aria-labelledby="share-dialog-title">
+    <div class="dialog-head">
+      <h2 id="share-dialog-title">分享／疊加共筆（零後端網址）</h2>
+      <button type="button" id="share-dialog-close" class="btn btn-ghost" aria-label="關閉分享視窗">關閉</button>
+    </div>
+
+    <div class="dialog-tabs" role="tablist" aria-label="分享或匯入">
+      <button type="button" role="tab" id="tab-export" aria-selected="true" aria-controls="panel-export" class="dialog-tab">產生分享連結</button>
+      <button type="button" role="tab" id="tab-import" aria-selected="false" aria-controls="panel-import" class="dialog-tab">匯入／疊加共筆</button>
+    </div>
+
+    <section id="panel-export" role="tabpanel" aria-labelledby="tab-export" class="dialog-panel">
+      <p class="dialog-note">勾選想放進連結的貼紙層。內容會用瀏覽器內建壓縮演算法塞進網址 <code>#m=...</code>，丟到 LINE 就能直接點開。</p>
+
+      <fieldset class="checkbox-fieldset">
+        <legend>選擇要包含的圖層</legend>
+        <label><input type="checkbox" id="share-inc-beatmap" checked> 節拍底圖層（錨點、Clave、A-B 區間）</label>
+        <label><input type="checkbox" id="share-inc-teacher" checked> 老師教學層筆記</label>
+        <div id="share-student-checkboxes" class="student-checkbox-list"></div>
+      </fieldset>
+
+      <div class="share-output-box">
+        <div class="share-stats">
+          <span id="share-char-count" class="meta-mono">0 字元</span>
+          <span id="share-fit-badge" class="badge badge-ok">適合 LINE 連結分享</span>
+        </div>
+        <label for="share-url-output" class="visually-hidden">壓縮後的分享網址</label>
+        <textarea id="share-url-output" rows="3" readonly></textarea>
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" id="copy-share-url-btn" class="btn btn-primary">複製分享連結</button>
+        <button type="button" id="download-json-btn" class="btn btn-subtle">下載 .json 備份檔</button>
+      </div>
+    </section>
+
+    <section id="panel-import" role="tabpanel" aria-labelledby="tab-import" class="dialog-panel" hidden>
+      <p class="dialog-note">貼上別人傳來的 <code>#m=...</code> 連結或選擇 <code>.json</code> 檔。系統會先預覽，不會直接蓋掉你原本寫好的筆記。</p>
+
+      <div class="import-source-row">
+        <label for="import-url-input">貼上分享連結或 token</label>
+        <textarea id="import-url-input" rows="2" placeholder="貼上完整分享網址或 #m=z1..."></textarea>
+        <div class="import-buttons">
+          <button type="button" id="parse-import-btn" class="btn">預覽這份共筆</button>
+          <label class="btn btn-subtle file-label" for="import-json-input">
+            選擇 .json 檔
+            <input id="import-json-input" type="file" accept=".json,application/json" hidden>
+          </label>
+        </div>
+      </div>
+
+      <p id="import-error-msg" class="import-error" role="alert" hidden></p>
+
+      <div id="import-preview-box" class="import-preview" hidden>
+        <h3 id="import-preview-title" class="preview-title"></h3>
+        <p id="import-preview-meta" class="hint-inline"></p>
+        <fieldset class="checkbox-fieldset">
+          <legend>勾選要疊加的內容（你的個人筆記不會被刪除）</legend>
+          <label><input type="checkbox" id="merge-inc-beatmap" checked> 更新節拍底圖層（含錨點與 Clave）</label>
+          <label><input type="checkbox" id="merge-inc-teacher" checked> 疊加老師教學層筆記</label>
+          <label><input type="checkbox" id="merge-inc-peers" checked> 疊加同學筆記層（以獨立圖層匯入）</label>
+        </fieldset>
+        <div class="dialog-actions">
+          <button type="button" id="confirm-merge-btn" class="btn btn-primary">確認疊加合併</button>
+        </div>
+      </div>
+    </section>
+  </dialog>
+</body>
+</html>

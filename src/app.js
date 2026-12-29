@@ -1,0 +1,1577 @@
+/* 檔案用途：ClavePad 主互動控制器（YouTube／本機雙引擎播放、平滑時鐘、減法視覺、盲聽遮罩、打拍器與三層共筆）。所在層：Web 控制器。主要關聯：beat-engine.js、share-codec.js、audio-cue.js、storage.js、songs.js。 */
+
+import {
+  clampBpm,
+  createSmoothClock,
+  evaluateBeatPosition,
+  formatTimeMs,
+  getAccentMap,
+  getSegmentBpm,
+  normalizeAnchors,
+  parseTimeString,
+  parseYouTubeId,
+} from './beat-engine.js';
+import {
+  decodeSharePayload,
+  encodeSharePayload,
+  mergeDocuments,
+  URL_SAFE_CHAR_LIMIT,
+  validateDocument,
+} from './share-codec.js';
+import { createAudioCueEngine } from './audio-cue.js';
+import { loadDocument, loadProfile, saveDocument, saveProfile } from './storage.js';
+import { createBlankDocument, findPresetByVid, PRESET_SONGS } from './songs.js';
+
+const LOCAL_SPEEDS = [0.5, 0.75, 0.85, 1, 1.25];
+const TAG_LABELS = { conga: 'Conga', clave: 'Clave', move: '動作', break: '斷拍', tip: '提醒' };
+const FILTER_LEGENDS = {
+  '1-5': '只看 1 & 5：抓每個 8 拍的重起點（◆ 第 1 拍 / 第 5 拍），適合剛入門建立身體脈動。',
+  conga: 'Conga Tumbao：實心圓 ● 是 Open Tone 雙擊（4/4&、8/8& 的 pa-pa），空心圓 ○ 是 Slap（2、6）。',
+  'son-clave': 'Son Clave：▌ 標出 5 個木魚擊點（3-2 為 1, 2&, 4, 6, 7；2-3 為 2, 3, 5, 6&, 8）。',
+  'rumba-clave': 'Rumba Clave：▌ 第 3 擊延後半拍（4& 或 8&），常見於古巴與經典拉丁樂團。',
+  all: '全 8 拍層次：同時呈現 1/5（◆）、Conga（●/○）與目前歌曲類型的 Clave（▌）。',
+};
+
+const YT_ERRORS = {
+  2: '影片 ID 格式無效（Error 2）。',
+  5: '瀏覽器 HTML5 播放器無法解碼這支影片（Error 5）。',
+  100: '找不到這支影片，可能已刪除或設為私人（Error 100）。',
+  101: '影片擁有者不允許在外部網站嵌入播放（Error 101）。',
+  150: '影片擁有者或版權方阻擋外部網站嵌入播放（Error 150）。',
+  153: 'YouTube 拒絕了此嵌入環境的身份驗證標頭（Error 153）。',
+};
+
+/** @template {HTMLElement} T @param {string} id @returns {T} */
+const $ = (id) => /** @type {T} */ (document.getElementById(id));
+
+const cueEngine = createAudioCueEngine();
+const smoothClock = createSmoothClock();
+
+const state = {
+  mode: /** @type {'youtube'|'local'} */ ('youtube'),
+  videoKey: '',
+  doc: /** @type {any} */ (null),
+  profile: loadProfile(),
+  filter: /** @type {'1-5'|'conga'|'son-clave'|'rumba-clave'|'all'} */ ('conga'),
+  selectedTag: 'conga',
+  layerFilter: 'all',
+  tagFilter: 'all',
+  unlockTeacher: false,
+  blindEnabled: false,
+  peeking: false,
+  loopEnabled: false,
+  playbackRate: 1,
+  availableRates: [0.5, 0.75, 1, 1.25, 1.5],
+  audioCueEnabled: false,
+  audioCueOffsetMs: 0,
+  isPlaying: false,
+  lastCueKey: '',
+  lastPaintedStep: -2,
+  lastActiveNoteIds: '',
+  editingNote: /** @type {{layerId:string, noteId:string}|null} */ (null),
+  pendingImportDoc: /** @type {any} */ (null),
+  localObjectUrl: /** @type {string|null} */ (null),
+  ytPlayer: /** @type {any} */ (null),
+  ytReady: false,
+  ytApiPromise: /** @type {Promise<void>|null} */ (null),
+  ytHost: 'https://www.youtube-nocookie.com',
+  ytRetriedStandardHost: false,
+  rafId: 0,
+  lastLoopJumpAt: 0,
+};
+
+const els = {
+  status: $('status-message'),
+  saveBadge: $('save-badge'),
+  roleTeacher: /** @type {HTMLButtonElement} */ ($('role-teacher')),
+  roleStudent: /** @type {HTMLButtonElement} */ ($('role-student')),
+  authorName: /** @type {HTMLInputElement} */ ($('author-name')),
+  openShareBtn: /** @type {HTMLButtonElement} */ ($('open-share-btn')),
+  ytLoadForm: /** @type {HTMLFormElement} */ ($('yt-load-form')),
+  ytUrlInput: /** @type {HTMLInputElement} */ ($('yt-url-input')),
+  localMediaInput: /** @type {HTMLInputElement} */ ($('local-media-input')),
+  presetList: $('preset-list'),
+  songTitle: $('song-title-heading'),
+  songSubtitle: $('song-subtitle'),
+  engineBadge: $('engine-badge'),
+  errorBanner: $('player-error-banner'),
+  errorTitle: $('player-error-title'),
+  errorDetail: $('player-error-detail'),
+  errorYtLink: /** @type {HTMLAnchorElement} */ ($('player-error-yt-link')),
+  errorLocalBtn: /** @type {HTMLButtonElement} */ ($('player-error-local-btn')),
+  ytMount: $('yt-player-mount'),
+  localPlayer: /** @type {HTMLVideoElement} */ ($('local-media-player')),
+  playPauseBtn: /** @type {HTMLButtonElement} */ ($('play-pause-btn')),
+  prevPhraseBtn: /** @type {HTMLButtonElement} */ ($('prev-phrase-btn')),
+  currentTimeOut: $('current-time-readout'),
+  setABtn: /** @type {HTMLButtonElement} */ ($('set-a-btn')),
+  setBBtn: /** @type {HTMLButtonElement} */ ($('set-b-btn')),
+  toggleLoopBtn: /** @type {HTMLButtonElement} */ ($('toggle-loop-btn')),
+  clearLoopBtn: /** @type {HTMLButtonElement} */ ($('clear-loop-btn')),
+  loopReadout: $('loop-range-readout'),
+  speedButtons: $('speed-buttons'),
+  speedNote: $('speed-note'),
+  claveDirBadge: $('clave-dir-badge'),
+  bpmReadout: $('bpm-readout'),
+  phraseReadout: $('phrase-readout'),
+  blindToggleBtn: /** @type {HTMLButtonElement} */ ($('blind-toggle-btn')),
+  patternPreviewBtn: /** @type {HTMLButtonElement} */ ($('pattern-preview-btn')),
+  bigBeatNumber: $('big-beat-number'),
+  beatLegendText: $('beat-legend-text'),
+  beatRangeHint: $('beat-range-hint'),
+  beatGrid: $('beat-grid'),
+  blindVeil: /** @type {HTMLButtonElement} */ ($('blind-veil')),
+  audioCueToggle: /** @type {HTMLInputElement} */ ($('audio-cue-toggle')),
+  audioCueVolume: /** @type {HTMLInputElement} */ ($('audio-cue-volume')),
+  audioCueOffset: /** @type {HTMLInputElement} */ ($('audio-cue-offset')),
+  audioCueOffsetOut: $('audio-cue-offset-out'),
+  anchorCountBadge: $('anchor-count-badge'),
+  tapDownbeatBtn: /** @type {HTMLButtonElement} */ ($('tap-downbeat-btn')),
+  tapBridgeBtn: /** @type {HTMLButtonElement} */ ($('tap-bridge-btn')),
+  quickGridBtn: /** @type {HTMLButtonElement} */ ($('quick-grid-btn')),
+  clearAnchorsBtn: /** @type {HTMLButtonElement} */ ($('clear-anchors-btn')),
+  claveTypeSelect: /** @type {HTMLSelectElement} */ ($('clave-type-select')),
+  fallbackBpmInput: /** @type {HTMLInputElement} */ ($('fallback-bpm-input')),
+  anchorList: $('anchor-list'),
+  unlockTeacherWrap: $('unlock-teacher-wrap'),
+  unlockTeacherCheckbox: /** @type {HTMLInputElement} */ ($('unlock-teacher-checkbox')),
+  noteForm: /** @type {HTMLFormElement} */ ($('note-form')),
+  noteStartInput: /** @type {HTMLInputElement} */ ($('note-start-input')),
+  noteEndInput: /** @type {HTMLInputElement} */ ($('note-end-input')),
+  grabTimeBtn: /** @type {HTMLButtonElement} */ ($('grab-time-btn')),
+  applyLoopToNoteBtn: /** @type {HTMLButtonElement} */ ($('apply-loop-to-note-btn')),
+  noteTagPicker: $('note-tag-picker'),
+  noteTextInput: /** @type {HTMLTextAreaElement} */ ($('note-text-input')),
+  noteSubmitBtn: /** @type {HTMLButtonElement} */ ($('note-submit-btn')),
+  noteTargetHint: $('note-target-hint'),
+  layerFilterSelect: /** @type {HTMLSelectElement} */ ($('layer-filter-select')),
+  tagFilterSelect: /** @type {HTMLSelectElement} */ ($('tag-filter-select')),
+  notesList: $('notes-list'),
+  shareDialog: /** @type {HTMLDialogElement} */ ($('share-dialog')),
+  shareDialogClose: /** @type {HTMLButtonElement} */ ($('share-dialog-close')),
+  tabExport: /** @type {HTMLButtonElement} */ ($('tab-export')),
+  tabImport: /** @type {HTMLButtonElement} */ ($('tab-import')),
+  panelExport: $('panel-export'),
+  panelImport: $('panel-import'),
+  shareIncBeatmap: /** @type {HTMLInputElement} */ ($('share-inc-beatmap')),
+  shareIncTeacher: /** @type {HTMLInputElement} */ ($('share-inc-teacher')),
+  shareStudentCheckboxes: $('share-student-checkboxes'),
+  shareCharCount: $('share-char-count'),
+  shareFitBadge: $('share-fit-badge'),
+  shareUrlOutput: /** @type {HTMLTextAreaElement} */ ($('share-url-output')),
+  copyShareUrlBtn: /** @type {HTMLButtonElement} */ ($('copy-share-url-btn')),
+  downloadJsonBtn: /** @type {HTMLButtonElement} */ ($('download-json-btn')),
+  importUrlInput: /** @type {HTMLTextAreaElement} */ ($('import-url-input')),
+  parseImportBtn: /** @type {HTMLButtonElement} */ ($('parse-import-btn')),
+  importJsonInput: /** @type {HTMLInputElement} */ ($('import-json-input')),
+  importErrorMsg: $('import-error-msg'),
+  importPreviewBox: $('import-preview-box'),
+  importPreviewTitle: $('import-preview-title'),
+  importPreviewMeta: $('import-preview-meta'),
+  mergeIncBeatmap: /** @type {HTMLInputElement} */ ($('merge-inc-beatmap')),
+  mergeIncTeacher: /** @type {HTMLInputElement} */ ($('merge-inc-teacher')),
+  mergeIncPeers: /** @type {HTMLInputElement} */ ($('merge-inc-peers')),
+  confirmMergeBtn: /** @type {HTMLButtonElement} */ ($('confirm-merge-btn')),
+};
+
+function say(msg) {
+  els.status.textContent = msg;
+}
+
+function getCurrentTimeMs() {
+  if (state.mode === 'local') {
+    return Math.round((els.localPlayer.currentTime || 0) * 1000);
+  }
+  return Math.round(smoothClock.read(performance.now()));
+}
+
+function seekToMs(ms) {
+  const clamped = Math.max(0, ms);
+  if (state.mode === 'local') {
+    els.localPlayer.currentTime = clamped / 1000;
+  } else if (state.ytReady && state.ytPlayer?.seekTo) {
+    state.ytPlayer.seekTo(clamped / 1000, true);
+  }
+  smoothClock.reset(clamped);
+  if (state.isPlaying) {
+    smoothClock.setPlaying(true, performance.now(), state.playbackRate);
+  }
+  state.lastCueKey = '';
+  renderClockFrame(clamped);
+}
+
+function togglePlayPause() {
+  cueEngine.unlock();
+  if (state.mode === 'local') {
+    if (els.localPlayer.paused) {
+      void els.localPlayer.play().catch(() => say('瀏覽器阻擋自動播放，請再點一次播放鍵。'));
+    } else {
+      els.localPlayer.pause();
+    }
+    return;
+  }
+  if (!state.ytReady || !state.ytPlayer) {
+    say('YouTube 播放器仍在載入中，或此影片無法嵌入；也可先改用本機音檔。');
+    return;
+  }
+  const ytState = state.ytPlayer.getPlayerState?.();
+  if (ytState === 1) {
+    state.ytPlayer.pauseVideo();
+  } else {
+    state.ytPlayer.playVideo();
+  }
+}
+
+async function persistCurrentDoc() {
+  if (!state.videoKey || !state.doc) return;
+  els.saveBadge.textContent = '儲存中…';
+  const ok = await saveDocument(state.videoKey, state.doc);
+  els.saveBadge.textContent = ok ? '本機已儲存' : '無法持久儲存（僅本次）';
+}
+
+/* ---------------- YouTube IFrame API 載入 ---------------- */
+
+function loadYouTubeApi() {
+  if (window.YT?.Player) return Promise.resolve();
+  if (state.ytApiPromise) return state.ytApiPromise;
+  state.ytApiPromise = new Promise((resolve, reject) => {
+    const existing = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => {
+      if (typeof existing === 'function') existing();
+      resolve();
+    };
+    const script = document.createElement('script');
+    script.src = 'https://www.youtube.com/iframe_api';
+    script.async = true;
+    script.onerror = () => {
+      state.ytApiPromise = null;
+      reject(new Error('無法連線載入 YouTube IFrame API，請檢查網路或改用本機音檔。'));
+    };
+    document.head.appendChild(script);
+  });
+  return state.ytApiPromise;
+}
+
+function showPlayerError(code, customMsg = '') {
+  const vid = state.doc?.vid || '';
+  els.errorTitle.textContent = '這支 YouTube 影片目前無法在嵌入框播放';
+  els.errorDetail.textContent = customMsg || YT_ERRORS[code] || `YouTube 播放器回報錯誤（Error ${code}）。`;
+  if (vid && /^[A-Za-z0-9_-]{11}$/.test(vid)) {
+    els.errorYtLink.href = `https://www.youtube.com/watch?v=${vid}`;
+    els.errorYtLink.hidden = false;
+  } else {
+    els.errorYtLink.hidden = true;
+  }
+  els.errorBanner.hidden = false;
+}
+
+function hidePlayerError() {
+  els.errorBanner.hidden = true;
+}
+
+function applyIframePrivacyAttrs(player) {
+  const iframe = player?.getIframe?.();
+  if (!iframe) return;
+  iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+  iframe.setAttribute('title', `YouTube 播放器：${state.doc?.title || state.doc?.vid || ''}`);
+}
+
+async function mountYouTubeVideo(vid, useStandardHost = false) {
+  state.mode = 'youtube';
+  state.ytReady = false;
+  state.isPlaying = false;
+  smoothClock.reset(0);
+  els.localPlayer.pause();
+  els.localPlayer.hidden = true;
+  els.ytMount.hidden = false;
+  els.engineBadge.textContent = 'YouTube 嵌入';
+  els.engineBadge.className = 'badge badge-yt';
+  hidePlayerError();
+
+  if (!useStandardHost) {
+    state.ytHost = 'https://www.youtube-nocookie.com';
+    state.ytRetriedStandardHost = false;
+  } else {
+    state.ytHost = 'https://www.youtube.com';
+  }
+
+  try {
+    await loadYouTubeApi();
+  } catch (err) {
+    showPlayerError(0, err instanceof Error ? err.message : String(err));
+    renderSpeedButtons();
+    return;
+  }
+
+  // 若切換 host 或重新建立，先清掉舊播放器再掛新 DOM
+  if (state.ytPlayer) {
+    try {
+      if (!useStandardHost && typeof state.ytPlayer.loadVideoById === 'function' && state.ytPlayer.getIframe?.()?.isConnected) {
+        state.ytPlayer.cueVideoById(vid);
+        state.ytReady = true;
+        applyIframePrivacyAttrs(state.ytPlayer);
+        updateAvailableYtRates();
+        return;
+      }
+      state.ytPlayer.destroy();
+    } catch {
+      /* 忽略舊 iframe 銷毀失敗 */
+    }
+    state.ytPlayer = null;
+  }
+
+  const slot = document.createElement('div');
+  slot.id = 'yt-player-inner';
+  els.ytMount.replaceChildren(slot);
+
+  state.ytPlayer = new window.YT.Player(slot, {
+    host: state.ytHost,
+    videoId: vid,
+    width: '100%',
+    height: '100%',
+    playerVars: {
+      playsinline: 1,
+      rel: 0,
+      modestbranding: 1,
+      origin: window.location.origin,
+    },
+    events: {
+      onReady: (ev) => {
+        if (state.mode !== 'youtube') return;
+        state.ytReady = true;
+        applyIframePrivacyAttrs(ev.target);
+        updateAvailableYtRates();
+        syncPlayButtonText();
+      },
+      onStateChange: (ev) => {
+        if (state.mode !== 'youtube') return;
+        // YT.PlayerState: 1=PLAYING, 2=PAUSED, 3=BUFFERING, 0=ENDED
+        const nowPerf = performance.now();
+        if (ev.data === 1) {
+          state.isPlaying = true;
+          const tMs = (ev.target.getCurrentTime?.() || 0) * 1000;
+          smoothClock.sync(tMs, nowPerf, state.playbackRate);
+          smoothClock.setPlaying(true, nowPerf, state.playbackRate);
+          stopPatternPreview();
+        } else {
+          state.isPlaying = false;
+          const tMs = (ev.target.getCurrentTime?.() || 0) * 1000;
+          smoothClock.setPlaying(false, nowPerf, state.playbackRate);
+          smoothClock.reset(tMs);
+        }
+        syncPlayButtonText();
+      },
+      onPlaybackRateChange: (ev) => {
+        state.playbackRate = ev.data || 1;
+        smoothClock.setPlaying(state.isPlaying, performance.now(), state.playbackRate);
+        renderSpeedButtons();
+      },
+      onError: (ev) => {
+        const code = Number(ev.data);
+        // nocookie 網域若在特定瀏覽器環境引發 Error 153，自動改用 youtube.com 重試一次
+        if (code === 153 && !state.ytRetriedStandardHost) {
+          state.ytRetriedStandardHost = true;
+          say('nocookie 嵌入觸發 Error 153，自動改試標準 YouTube 嵌入…');
+          void mountYouTubeVideo(vid, true);
+          return;
+        }
+        state.isPlaying = false;
+        smoothClock.setPlaying(false, performance.now(), state.playbackRate);
+        syncPlayButtonText();
+        showPlayerError(code);
+        say(`YouTube 播放失敗（Error ${code}），可直接點「選本機音檔繼續套用」。`);
+      },
+    },
+  });
+}
+
+function updateAvailableYtRates() {
+  if (state.mode !== 'youtube' || !state.ytPlayer?.getAvailablePlaybackRates) {
+    renderSpeedButtons();
+    return;
+  }
+  const rates = state.ytPlayer.getAvailablePlaybackRates();
+  if (Array.isArray(rates) && rates.length > 0) {
+    state.availableRates = rates;
+  }
+  renderSpeedButtons();
+}
+
+function mountLocalMedia(file) {
+  if (state.ytPlayer?.pauseVideo) {
+    try { state.ytPlayer.pauseVideo(); } catch { /* 略過 */ }
+  }
+  if (state.localObjectUrl) {
+    URL.revokeObjectURL(state.localObjectUrl);
+  }
+  state.localObjectUrl = URL.createObjectURL(file);
+  state.mode = 'local';
+  state.isPlaying = false;
+  hidePlayerError();
+  els.ytMount.hidden = true;
+  els.localPlayer.hidden = false;
+  els.localPlayer.src = state.localObjectUrl;
+  els.localPlayer.playbackRate = state.playbackRate;
+  els.engineBadge.textContent = '本機音檔模式';
+  els.engineBadge.className = 'badge badge-local';
+  els.songSubtitle.textContent = `已掛載本機檔：${file.name}（保留目前共筆、支援 0.85× 與無縫 A-B 循環）`;
+  state.availableRates = LOCAL_SPEEDS;
+  renderSpeedButtons();
+  say(`已切換至本機音檔「${file.name}」，可自由使用 0.85× 與無縫 A-B 循環。`);
+}
+
+/* ---------------- 歌曲載入與預載切換 ---------------- */
+
+async function loadSongByVid(vid, opts = {}) {
+  const preset = findPresetByVid(vid);
+  const videoKey = `yt:${vid}`;
+  const stored = await loadDocument(videoKey);
+
+  let nextDoc;
+  if (stored) {
+    try {
+      nextDoc = validateDocument(stored);
+    } catch {
+      nextDoc = preset ? structuredClone(preset.doc) : createBlankDocument(vid, opts.title);
+    }
+  } else if (preset) {
+    nextDoc = structuredClone(preset.doc);
+  } else {
+    nextDoc = createBlankDocument(vid, opts.title);
+  }
+
+  state.videoKey = videoKey;
+  state.doc = nextDoc;
+  state.layerFilter = 'all';
+  state.editingNote = null;
+  state.lastCueKey = '';
+  state.lastPaintedStep = -2;
+  state.loopEnabled = false;
+  els.noteSubmitBtn.textContent = '加入筆記';
+
+  els.songTitle.textContent = nextDoc.title;
+  if (preset) {
+    els.songSubtitle.textContent = `${preset.channel} · ${preset.durationLabel} · ${preset.embedNote}`;
+  } else {
+    els.songSubtitle.textContent = `YouTube ID：${vid} · 貼上網址後可自由打拍與共筆`;
+  }
+
+  renderPresetButtons();
+  renderAllUi();
+  void mountYouTubeVideo(vid);
+  say(`已載入「${nextDoc.title}」。`);
+}
+
+/* ---------------- 渲染函數（全部使用 textContent，杜絕 XSS） ---------------- */
+
+function renderPresetButtons() {
+  const nodes = PRESET_SONGS.map((song) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'preset-btn';
+    btn.setAttribute('aria-pressed', String(state.doc?.vid === song.vid));
+    const dot = document.createElement('span');
+    dot.className = `preset-dot ${song.embedCheck === 'ok' ? 'preset-dot-ok' : 'preset-dot-warn'}`;
+    dot.setAttribute('aria-hidden', 'true');
+    const text = document.createElement('span');
+    text.textContent = song.title.length > 26 ? `${song.title.slice(0, 26)}…` : song.title;
+    btn.append(dot, text);
+    btn.title = `${song.title}（${song.durationLabel}）— ${song.embedNote}`;
+    btn.addEventListener('click', () => {
+      void loadSongByVid(song.vid);
+    });
+    return btn;
+  });
+  els.presetList.replaceChildren(...nodes);
+}
+
+function renderSpeedButtons() {
+  const rates = state.mode === 'local' ? LOCAL_SPEEDS : state.availableRates;
+  const nodes = rates.map((r) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'speed-btn';
+    btn.textContent = `${r}×`;
+    btn.setAttribute('aria-pressed', String(Math.abs(state.playbackRate - r) < 0.01));
+    btn.addEventListener('click', () => {
+      state.playbackRate = r;
+      if (state.mode === 'local') {
+        els.localPlayer.playbackRate = r;
+      } else if (state.ytReady && state.ytPlayer?.setPlaybackRate) {
+        state.ytPlayer.setPlaybackRate(r);
+      }
+      smoothClock.setPlaying(state.isPlaying, performance.now(), state.playbackRate);
+      renderSpeedButtons();
+    });
+    return btn;
+  });
+  els.speedButtons.replaceChildren(...nodes);
+  els.speedNote.textContent = state.mode === 'local'
+    ? '本機模式支援 0.85× 細調與無縫 A-B 循環'
+    : 'YouTube 原生 API 僅提供固定倍速檔位；需要 0.85× 可改選本機音檔';
+}
+
+function renderBeatGrid(activeStep = -1, claveDir = '3-2') {
+  const map = getAccentMap(state.filter, state.doc?.claveType || 'son', claveDir);
+  const cells = map.map((cell) => {
+    const div = document.createElement('div');
+    const classes = ['beat-cell'];
+    if (cell.isHalfBeat) classes.push('is-half');
+    if (cell.active && cell.primary) classes.push(`primary-${cell.primary}`);
+    else classes.push('is-dim');
+    if (cell.step === activeStep) classes.push('is-current');
+    div.className = classes.join(' ');
+
+    const label = document.createElement('span');
+    label.className = 'beat-cell-label';
+    label.textContent = cell.label;
+
+    const sym = document.createElement('span');
+    sym.className = 'beat-cell-symbol';
+    sym.textContent = cell.symbol;
+
+    const dots = document.createElement('span');
+    dots.className = 'beat-cell-dots';
+    for (const t of cell.tags) {
+      const dot = document.createElement('span');
+      dot.className = `tag-dot tag-dot-${t}`;
+      dots.appendChild(dot);
+    }
+
+    div.append(label, sym, dots);
+    return div;
+  });
+  els.beatGrid.replaceChildren(...cells);
+}
+
+function renderVisualizerMeta() {
+  for (const btn of document.querySelectorAll('.filter-btn')) {
+    const f = btn.getAttribute('data-filter');
+    btn.setAttribute('aria-pressed', String(f === state.filter));
+  }
+  els.beatLegendText.textContent = FILTER_LEGENDS[state.filter] || FILTER_LEGENDS.conga;
+  els.blindToggleBtn.setAttribute('aria-pressed', String(state.blindEnabled));
+  els.blindVeil.hidden = !state.blindEnabled;
+  els.blindVeil.classList.toggle('is-peeking', state.peeking);
+}
+
+function renderLoopReadout() {
+  const loop = state.doc?.loop || { aMs: null, bMs: null };
+  const aTxt = loop.aMs !== null ? formatTimeMs(loop.aMs) : '—';
+  const bTxt = loop.bMs !== null ? formatTimeMs(loop.bMs) : '—';
+  els.loopReadout.textContent = loop.aMs !== null || loop.bMs !== null ? `${aTxt} → ${bTxt}` : '未設區間';
+  els.toggleLoopBtn.setAttribute('aria-pressed', String(state.loopEnabled));
+  els.toggleLoopBtn.textContent = state.loopEnabled ? '循環開' : '循環關';
+}
+
+function renderIdentityUi() {
+  const isTeacher = state.profile.role === 'teacher';
+  els.roleTeacher.setAttribute('aria-pressed', String(isTeacher));
+  els.roleStudent.setAttribute('aria-pressed', String(!isTeacher));
+  if (els.authorName.value !== state.profile.author) {
+    els.authorName.value = state.profile.author;
+  }
+  els.unlockTeacherWrap.hidden = !isTeacher;
+  if (!isTeacher) {
+    state.unlockTeacher = false;
+    els.unlockTeacherCheckbox.checked = false;
+  }
+  const writingTeacher = isTeacher && state.unlockTeacher;
+  els.noteTargetHint.textContent = writingTeacher
+    ? `將寫入：老師教學層（${state.profile.author || '老師'}）`
+    : `將寫入：我的筆記層（學生：${state.profile.author || '我'}）`;
+}
+
+function renderAnchorList() {
+  const anchors = normalizeAnchors(state.doc?.anchors || []);
+  els.anchorCountBadge.textContent = `${anchors.length} 個錨點`;
+  els.claveTypeSelect.value = state.doc?.claveType || 'son';
+  els.fallbackBpmInput.value = String(state.doc?.fallbackBpm ?? 180);
+
+  if (anchors.length === 0) {
+    const empty = document.createElement('li');
+    empty.className = 'notes-empty';
+    empty.textContent = '尚未建立錨點。播放到第 1 拍時按「點第 1 拍 (T)」，或按「依 BPM 鋪 4 句起點」。';
+    els.anchorList.replaceChildren(empty);
+    return;
+  }
+
+  const rows = anchors.map((anchor, idx) => {
+    const li = document.createElement('li');
+    li.className = 'anchor-row';
+
+    const left = document.createElement('div');
+    const jump = document.createElement('button');
+    jump.type = 'button';
+    jump.className = 'time-jump-btn';
+    jump.textContent = formatTimeMs(anchor.ms, true);
+    jump.addEventListener('click', () => seekToMs(anchor.ms));
+
+    const bpm = getSegmentBpm(anchors, idx);
+    const meta = document.createElement('span');
+    meta.className = 'meta-mono';
+    meta.textContent = `  #${idx + 1} · ${anchor.beats} 拍 · ${anchor.clave}${bpm ? ` · ~${bpm} BPM` : ''}`;
+    left.append(jump, meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'anchor-row-actions';
+
+    const makeMini = (label, onClick) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mini-btn';
+      b.textContent = label;
+      b.addEventListener('click', onClick);
+      return b;
+    };
+
+    actions.append(
+      makeMini('-50ms', () => nudgeAnchor(idx, -50)),
+      makeMini('+50ms', () => nudgeAnchor(idx, 50)),
+      makeMini(anchor.beats === 8 ? '改4拍' : '改8拍', () => toggleAnchorBeats(idx)),
+      makeMini(anchor.clave === '3-2' ? '改2-3' : anchor.clave === '2-3' ? '改無' : '改3-2', () => cycleAnchorClave(idx)),
+      makeMini('刪除', () => removeAnchor(idx)),
+    );
+
+    li.append(left, actions);
+    return li;
+  });
+
+  els.anchorList.replaceChildren(...rows);
+}
+
+function renderLayerFilterOptions() {
+  const layers = state.doc?.layers || [];
+  const prev = state.layerFilter;
+  const opts = [{ value: 'all', label: '全部圖層' }];
+  for (const layer of layers) {
+    const roleLabel = layer.role === 'teacher' ? '老師' : '學生';
+    opts.push({ value: layer.id, label: `${roleLabel}：${layer.author}（${layer.notes.length}）` });
+  }
+  const nodes = opts.map((o) => {
+    const option = document.createElement('option');
+    option.value = o.value;
+    option.textContent = o.label;
+    return option;
+  });
+  els.layerFilterSelect.replaceChildren(...nodes);
+  state.layerFilter = opts.some((o) => o.value === prev) ? prev : 'all';
+  els.layerFilterSelect.value = state.layerFilter;
+}
+
+function getFlattenedFilteredNotes() {
+  const layers = state.doc?.layers || [];
+  const items = [];
+  for (const layer of layers) {
+    if (state.layerFilter !== 'all' && layer.id !== state.layerFilter) continue;
+    for (const note of layer.notes) {
+      if (state.tagFilter !== 'all' && note.tag !== state.tagFilter) continue;
+      items.push({ layer, note });
+    }
+  }
+  items.sort((a, b) => a.note.startMs - b.note.startMs);
+  return items;
+}
+
+function renderNotesList(activeTimeMs = getCurrentTimeMs()) {
+  const items = getFlattenedFilteredNotes();
+  if (items.length === 0) {
+    const empty = document.createElement('li');
+    empty.className = 'notes-empty';
+    empty.textContent = '目前篩選條件沒有筆記。播放時按「抓目前時間 (N)」即可新增！';
+    els.notesList.replaceChildren(empty);
+    return;
+  }
+
+  const cards = items.map(({ layer, note }) => {
+    const li = document.createElement('li');
+    const isHit = activeTimeMs >= note.startMs && activeTimeMs <= (note.endMs ?? note.startMs + 2500);
+    li.className = `note-card${isHit ? ' is-active' : ''}`;
+    li.dataset.noteId = note.id;
+
+    const head = document.createElement('div');
+    head.className = 'note-card-head';
+
+    const meta = document.createElement('div');
+    meta.className = 'note-card-meta';
+
+    const jump = document.createElement('button');
+    jump.type = 'button';
+    jump.className = 'time-jump-btn';
+    jump.textContent = note.endMs
+      ? `${formatTimeMs(note.startMs)}–${formatTimeMs(note.endMs)}`
+      : formatTimeMs(note.startMs);
+    jump.addEventListener('click', () => seekToMs(note.startMs));
+
+    const layerBadge = document.createElement('span');
+    layerBadge.className = `layer-pill ${layer.role === 'teacher' ? 'layer-pill-teacher' : 'layer-pill-student'}`;
+    layerBadge.textContent = `${layer.role === 'teacher' ? '老師' : '學生'} · ${layer.author}`;
+
+    const tagBadge = document.createElement('span');
+    tagBadge.className = `note-tag-pill note-tag-${note.tag}`;
+    tagBadge.textContent = TAG_LABELS[note.tag] || note.tag;
+
+    meta.append(jump, layerBadge, tagBadge);
+    head.append(meta);
+
+    const body = document.createElement('p');
+    body.className = 'note-text';
+    body.textContent = note.text;
+
+    const actions = document.createElement('div');
+    actions.className = 'note-card-actions';
+
+    if (note.endMs) {
+      const loopBtn = document.createElement('button');
+      loopBtn.type = 'button';
+      loopBtn.className = 'mini-btn';
+      loopBtn.textContent = '循環這段';
+      loopBtn.addEventListener('click', () => {
+        state.doc.loop = { aMs: note.startMs, bMs: note.endMs };
+        state.loopEnabled = true;
+        renderLoopReadout();
+        seekToMs(note.startMs);
+        void persistCurrentDoc();
+        say(`已設定 A-B 循環：${formatTimeMs(note.startMs)} → ${formatTimeMs(note.endMs)}`);
+      });
+      actions.append(loopBtn);
+    }
+
+    const canEdit = layer.id === 'student-local' || (layer.role === 'teacher' && state.profile.role === 'teacher' && state.unlockTeacher);
+    if (canEdit) {
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'mini-btn';
+      editBtn.textContent = '編輯';
+      editBtn.addEventListener('click', () => {
+        state.editingNote = { layerId: layer.id, noteId: note.id };
+        els.noteStartInput.value = formatTimeMs(note.startMs);
+        els.noteEndInput.value = note.endMs ? formatTimeMs(note.endMs) : '';
+        state.selectedTag = note.tag;
+        renderTagPicker();
+        els.noteTextInput.value = note.text;
+        els.noteSubmitBtn.textContent = '更新筆記';
+        els.noteTextInput.focus();
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'mini-btn';
+      delBtn.textContent = '刪除';
+      delBtn.addEventListener('click', () => {
+        layer.notes = layer.notes.filter((n) => n.id !== note.id);
+        renderLayerFilterOptions();
+        renderNotesList();
+        void persistCurrentDoc();
+        say('已刪除該則筆記。');
+      });
+      actions.append(editBtn, delBtn);
+    }
+
+    li.append(head, body, actions);
+    return li;
+  });
+
+  els.notesList.replaceChildren(...cards);
+}
+
+function renderTagPicker() {
+  for (const btn of els.noteTagPicker.querySelectorAll('.tag-chip')) {
+    btn.setAttribute('aria-pressed', String(btn.getAttribute('data-tag') === state.selectedTag));
+  }
+}
+
+function syncPlayButtonText() {
+  els.playPauseBtn.textContent = state.isPlaying ? '暫停' : '播放';
+}
+
+function renderAllUi() {
+  renderSpeedButtons();
+  renderVisualizerMeta();
+  renderLoopReadout();
+  renderIdentityUi();
+  renderAnchorList();
+  renderLayerFilterOptions();
+  renderTagPicker();
+  renderNotesList();
+  renderClockFrame(getCurrentTimeMs());
+}
+
+/* ---------------- 錨點編輯操作 ---------------- */
+
+function updateAnchors(nextAnchors, msg) {
+  state.doc.anchors = normalizeAnchors(nextAnchors);
+  state.lastCueKey = '';
+  renderAnchorList();
+  renderClockFrame(getCurrentTimeMs());
+  void persistCurrentDoc();
+  if (msg) say(msg);
+}
+
+function tapDownbeat() {
+  const ms = getCurrentTimeMs();
+  const anchors = normalizeAnchors(state.doc.anchors || []);
+  const prevClave = anchors.at(-1)?.clave || '3-2';
+  anchors.push({ ms, beats: 8, clave: prevClave });
+  updateAnchors(anchors, `已在 ${formatTimeMs(ms, true)} 記下第 1 拍（8 拍區段，Clave ${prevClave}）。`);
+}
+
+function tapBridgeFour() {
+  const ms = getCurrentTimeMs();
+  const anchors = normalizeAnchors(state.doc.anchors || []);
+  if (anchors.length > 0 && anchors[anchors.length - 1].ms < ms) {
+    const prev = anchors[anchors.length - 1];
+    prev.beats = 4;
+    const flipped = prev.clave === '2-3' ? '3-2' : '2-3';
+    anchors.push({ ms, beats: 8, clave: flipped });
+    updateAnchors(anchors, `已將前段標為 4 拍過門，並於 ${formatTimeMs(ms, true)} 翻轉 Clave 為 ${flipped}。`);
+  } else {
+    anchors.push({ ms, beats: 4, clave: '2-3' });
+    updateAnchors(anchors, `已在 ${formatTimeMs(ms, true)} 記下 4 拍過門起點。`);
+  }
+}
+
+function nudgeAnchor(idx, deltaMs) {
+  const anchors = normalizeAnchors(state.doc.anchors || []);
+  if (!anchors[idx]) return;
+  anchors[idx].ms = Math.max(0, anchors[idx].ms + deltaMs);
+  updateAnchors(anchors, `已微調錨點 #${idx + 1} 至 ${formatTimeMs(anchors[idx].ms, true)}。`);
+}
+
+function toggleAnchorBeats(idx) {
+  const anchors = normalizeAnchors(state.doc.anchors || []);
+  if (!anchors[idx]) return;
+  anchors[idx].beats = anchors[idx].beats === 8 ? 4 : 8;
+  updateAnchors(anchors, `錨點 #${idx + 1} 已改為 ${anchors[idx].beats} 拍。`);
+}
+
+function cycleAnchorClave(idx) {
+  const anchors = normalizeAnchors(state.doc.anchors || []);
+  if (!anchors[idx]) return;
+  const order = ['3-2', '2-3', 'none'];
+  const next = order[(order.indexOf(anchors[idx].clave) + 1) % order.length];
+  anchors[idx].clave = next;
+  updateAnchors(anchors, `錨點 #${idx + 1} Clave 已設為 ${next}。`);
+}
+
+function removeAnchor(idx) {
+  const anchors = normalizeAnchors(state.doc.anchors || []);
+  anchors.splice(idx, 1);
+  updateAnchors(anchors, '已刪除錨點。');
+}
+
+/* ---------------- 即時動畫迴圈（60fps 補間與 A-B 循環） ---------------- */
+
+function renderClockFrame(timeMs) {
+  els.currentTimeOut.textContent = formatTimeMs(timeMs);
+  if (!state.doc) return;
+
+  const beatTimeMs = timeMs + state.audioCueOffsetMs;
+  const pos = evaluateBeatPosition(state.doc, beatTimeMs);
+  const claveTypeLabel = pos.claveType === 'rumba' ? 'Rumba' : 'Son';
+  els.claveDirBadge.textContent = pos.clave === 'none' ? '無 Clave' : `${claveTypeLabel} · ${pos.clave}`;
+  els.bpmReadout.textContent = `${pos.localBpm} BPM`;
+  els.phraseReadout.textContent = pos.hasAnchors && !pos.outOfRange ? `第 ${pos.phraseIndex} 句（${pos.phraseBeats} 拍）` : '超出標記區';
+
+  if (!pos.hasAnchors) {
+    els.beatRangeHint.textContent = '尚未設定節拍錨點。展開下方「老師打拍工作區」點幾下第 1 拍吧。';
+    els.bigBeatNumber.textContent = '—';
+    els.bigBeatNumber.className = 'big-count';
+    if (state.lastPaintedStep !== -1) {
+      state.lastPaintedStep = -1;
+      renderBeatGrid(-1, '3-2');
+    }
+  } else if (pos.outOfRange) {
+    els.beatRangeHint.textContent = '目前不在已標記的 20–40 秒樂句範圍內（可按「上 8 拍」或「設循環」回到精華段）。';
+    els.bigBeatNumber.textContent = '—';
+    els.bigBeatNumber.className = 'big-count';
+    if (state.lastPaintedStep !== -1) {
+      state.lastPaintedStep = -1;
+      renderBeatGrid(-1, pos.clave);
+    }
+  } else {
+    els.beatRangeHint.textContent = '';
+    els.bigBeatNumber.textContent = pos.stepLabel;
+    const accents = getAccentMap(state.filter, pos.claveType, pos.clave);
+    const activeCell = accents[pos.subStep];
+    els.bigBeatNumber.className = `big-count${activeCell?.primary ? ` accent-${activeCell.primary}` : ''}`;
+
+    if (state.lastPaintedStep !== pos.subStep || !els.beatGrid.children.length) {
+      state.lastPaintedStep = pos.subStep;
+      renderBeatGrid(pos.subStep, pos.clave);
+    }
+
+    if (state.isPlaying && state.audioCueEnabled) {
+      const cueKey = `${pos.phraseIndex}-${pos.subStep}`;
+      if (cueKey !== state.lastCueKey) {
+        state.lastCueKey = cueKey;
+        cueEngine.triggerStep(pos.subStep, state.filter, pos.claveType, pos.clave);
+      }
+    }
+  }
+
+  // 只在作用中的筆記集合改變時才切換 CSS class，維持低開銷
+  const activeIds = [];
+  for (const card of els.notesList.querySelectorAll('.note-card')) {
+    const id = card.getAttribute('data-note-id');
+    const found = findNoteById(id);
+    if (!found) continue;
+    const hit = timeMs >= found.note.startMs && timeMs <= (found.note.endMs ?? found.note.startMs + 2500);
+    card.classList.toggle('is-active', hit);
+    if (hit) activeIds.push(id);
+  }
+  state.lastActiveNoteIds = activeIds.join(',');
+}
+
+function findNoteById(id) {
+  for (const layer of state.doc?.layers || []) {
+    const note = layer.notes.find((n) => n.id === id);
+    if (note) return { layer, note };
+  }
+  return null;
+}
+
+function startLoop() {
+  if (state.rafId) return;
+  const tick = (perfNow) => {
+    let timeMs = 0;
+    if (state.mode === 'local') {
+      timeMs = Math.round((els.localPlayer.currentTime || 0) * 1000);
+    } else if (state.ytReady && state.ytPlayer?.getCurrentTime) {
+      const reportedMs = (state.ytPlayer.getCurrentTime() || 0) * 1000;
+      if (state.isPlaying) {
+        timeMs = Math.round(smoothClock.sync(reportedMs, perfNow, state.playbackRate));
+      } else {
+        timeMs = Math.round(reportedMs);
+      }
+    }
+
+    // A-B 循環守衛：避免 YouTube seek 緩衝期間在 500ms 內連續狂觸發 seekTo
+    const loop = state.doc?.loop;
+    if (
+      state.isPlaying &&
+      state.loopEnabled &&
+      loop &&
+      loop.aMs !== null &&
+      loop.bMs !== null &&
+      loop.bMs > loop.aMs &&
+      timeMs >= loop.bMs &&
+      perfNow - state.lastLoopJumpAt > (state.mode === 'local' ? 120 : 650)
+    ) {
+      state.lastLoopJumpAt = perfNow;
+      seekToMs(loop.aMs);
+      timeMs = loop.aMs;
+    }
+
+    if (!cueEngine.isPreviewing()) {
+      renderClockFrame(timeMs);
+    }
+    state.rafId = requestAnimationFrame(tick);
+  };
+  state.rafId = requestAnimationFrame(tick);
+}
+
+/* ---------------- 免影片節拍試聽 ---------------- */
+
+let stopPreviewFn = null;
+function stopPatternPreview() {
+  if (stopPreviewFn) {
+    stopPreviewFn();
+    stopPreviewFn = null;
+  }
+  cueEngine.stopPreview();
+  els.patternPreviewBtn.setAttribute('aria-pressed', 'false');
+  els.patternPreviewBtn.textContent = '試聽拍型';
+}
+
+function togglePatternPreview() {
+  if (cueEngine.isPreviewing()) {
+    stopPatternPreview();
+    return;
+  }
+  if (state.isPlaying) {
+    togglePlayPause();
+  }
+  const anchors = normalizeAnchors(state.doc?.anchors || []);
+  const previewBpm = getSegmentBpm(anchors, 0) || state.doc?.fallbackBpm || 180;
+  const previewClave = anchors[0]?.clave && anchors[0].clave !== 'none' ? anchors[0].clave : '3-2';
+
+  els.patternPreviewBtn.setAttribute('aria-pressed', 'true');
+  els.patternPreviewBtn.textContent = '停止試聽';
+  stopPreviewFn = cueEngine.startPreview({
+    bpm: previewBpm,
+    getFilter: () => state.filter,
+    getClaveType: () => state.doc?.claveType || 'son',
+    getClaveDir: () => previewClave,
+    onStep: (step) => {
+      const accents = getAccentMap(state.filter, state.doc?.claveType || 'son', previewClave);
+      const cell = accents[step];
+      els.bigBeatNumber.textContent = cell?.label || '—';
+      els.bigBeatNumber.className = `big-count${cell?.primary ? ` accent-${cell.primary}` : ''}`;
+      renderBeatGrid(step, previewClave);
+    },
+    onStop: () => {
+      els.patternPreviewBtn.setAttribute('aria-pressed', 'false');
+      els.patternPreviewBtn.textContent = '試聽拍型';
+      renderClockFrame(getCurrentTimeMs());
+    },
+  });
+}
+
+/* ---------------- 分享 & 非破壞性合併視窗 ---------------- */
+
+function openShareDialog(tab = 'export') {
+  switchDialogTab(tab);
+  renderShareStudentCheckboxes();
+  void refreshShareUrl();
+  if (typeof els.shareDialog.showModal === 'function') {
+    els.shareDialog.showModal();
+  }
+}
+
+function switchDialogTab(tab) {
+  const isExport = tab === 'export';
+  els.tabExport.setAttribute('aria-selected', String(isExport));
+  els.tabImport.setAttribute('aria-selected', String(!isExport));
+  els.panelExport.hidden = !isExport;
+  els.panelImport.hidden = isExport;
+}
+
+function renderShareStudentCheckboxes() {
+  const studentLayers = (state.doc?.layers || []).filter((l) => l.role === 'student');
+  if (studentLayers.length === 0) {
+    const empty = document.createElement('span');
+    empty.className = 'hint-inline';
+    empty.textContent = '目前沒有學生筆記圖層。';
+    els.shareStudentCheckboxes.replaceChildren(empty);
+    return;
+  }
+  const labels = studentLayers.map((layer) => {
+    const label = document.createElement('label');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = true;
+    cb.value = layer.id;
+    cb.addEventListener('change', () => void refreshShareUrl());
+    const text = document.createElement('span');
+    text.textContent = `學生圖層：${layer.author}（${layer.notes.length} 則）`;
+    label.append(cb, text);
+    return label;
+  });
+  els.shareStudentCheckboxes.replaceChildren(...labels);
+}
+
+async function refreshShareUrl() {
+  if (!state.doc) return;
+  const studentIds = [...els.shareStudentCheckboxes.querySelectorAll('input[type="checkbox"]')]
+    .filter((cb) => /** @type {HTMLInputElement} */ (cb).checked)
+    .map((cb) => /** @type {HTMLInputElement} */ (cb).value);
+
+  try {
+    const res = await encodeSharePayload(state.doc, {
+      includeBeatMap: els.shareIncBeatmap.checked,
+      includeTeacher: els.shareIncTeacher.checked,
+      includeStudentIds: studentIds,
+    });
+    const baseUrl = `${window.location.origin}${window.location.pathname}`;
+    const fullUrl = `${baseUrl}${res.fullHash}`;
+    els.shareUrlOutput.value = fullUrl;
+    els.shareCharCount.textContent = `Hash 長度 ${res.charLength} 字元（上限建議 ${URL_SAFE_CHAR_LIMIT}）`;
+    els.shareFitBadge.textContent = res.fitsUrl ? '適合 LINE 連結分享' : '內容偏長，建議改用 JSON 檔';
+    els.shareFitBadge.className = `badge ${res.fitsUrl ? 'badge-ok' : 'badge-warn'}`;
+  } catch (err) {
+    els.shareUrlOutput.value = '';
+    els.shareCharCount.textContent = err instanceof Error ? err.message : '產生連結失敗';
+  }
+}
+
+function showImportPreview(doc) {
+  state.pendingImportDoc = doc;
+  els.importErrorMsg.hidden = true;
+  els.importPreviewBox.hidden = false;
+  els.importPreviewTitle.textContent = `曲目：${doc.title}（${doc.vid}）`;
+  const teacherNotes = doc.layers.filter((l) => l.role === 'teacher').reduce((s, l) => s + l.notes.length, 0);
+  const peerLayers = doc.layers.filter((l) => l.role === 'student');
+  const peerNotes = peerLayers.reduce((s, l) => s + l.notes.length, 0);
+  els.importPreviewMeta.textContent = `含 ${doc.anchors.length} 個節拍錨點、老師筆記 ${teacherNotes} 則、學生筆記 ${peerLayers.length} 層共 ${peerNotes} 則。`;
+}
+
+/* ---------------- 事件綁定 ---------------- */
+
+function bindEvents() {
+  // 角色與署名
+  els.roleTeacher.addEventListener('click', () => {
+    state.profile.role = 'teacher';
+    saveProfile(state.profile);
+    renderIdentityUi();
+    renderNotesList();
+  });
+  els.roleStudent.addEventListener('click', () => {
+    state.profile.role = 'student';
+    saveProfile(state.profile);
+    renderIdentityUi();
+    renderNotesList();
+  });
+  els.authorName.addEventListener('change', () => {
+    state.profile.author = els.authorName.value.trim().slice(0, 60) || '我';
+    saveProfile(state.profile);
+    const localLayer = state.doc?.layers?.find((l) => l.id === 'student-local');
+    if (localLayer) {
+      localLayer.author = state.profile.author;
+      renderLayerFilterOptions();
+      renderNotesList();
+      void persistCurrentDoc();
+    }
+    renderIdentityUi();
+  });
+  els.unlockTeacherCheckbox.addEventListener('change', () => {
+    state.unlockTeacher = els.unlockTeacherCheckbox.checked;
+    renderIdentityUi();
+    renderNotesList();
+  });
+
+  // 載入 YouTube 網址
+  els.ytLoadForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const vid = parseYouTubeId(els.ytUrlInput.value);
+    if (!vid) {
+      say('看不出有效的 YouTube 影片 ID，請貼上完整 watch?v=... 或 youtu.be/... 網址。');
+      return;
+    }
+    els.ytUrlInput.value = '';
+    void loadSongByVid(vid);
+  });
+
+  // 本機音檔／影片
+  els.localMediaInput.addEventListener('change', () => {
+    const file = els.localMediaInput.files?.[0];
+    if (file) mountLocalMedia(file);
+    els.localMediaInput.value = '';
+  });
+  els.errorLocalBtn.addEventListener('click', () => els.localMediaInput.click());
+
+  els.localPlayer.addEventListener('play', () => {
+    if (state.mode !== 'local') return;
+    stopPatternPreview();
+    state.isPlaying = true;
+    syncPlayButtonText();
+  });
+  els.localPlayer.addEventListener('pause', () => {
+    if (state.mode !== 'local') return;
+    state.isPlaying = false;
+    syncPlayButtonText();
+  });
+  els.localPlayer.addEventListener('ended', () => {
+    if (state.mode !== 'local') return;
+    state.isPlaying = false;
+    syncPlayButtonText();
+  });
+
+  // 播停與 A-B 循環
+  els.playPauseBtn.addEventListener('click', togglePlayPause);
+  els.prevPhraseBtn.addEventListener('click', () => {
+    const t = getCurrentTimeMs();
+    const anchors = normalizeAnchors(state.doc?.anchors || []);
+    const prev = [...anchors].reverse().find((a) => a.ms < t - 400);
+    if (prev) {
+      seekToMs(prev.ms);
+    } else {
+      seekToMs(Math.max(0, t - 2800));
+    }
+  });
+
+  els.setABtn.addEventListener('click', () => {
+    const ms = getCurrentTimeMs();
+    const bMs = state.doc.loop.bMs !== null && state.doc.loop.bMs > ms ? state.doc.loop.bMs : null;
+    state.doc.loop = { aMs: ms, bMs };
+    renderLoopReadout();
+    void persistCurrentDoc();
+    say(`已設循環起點 A：${formatTimeMs(ms)}`);
+  });
+  els.setBBtn.addEventListener('click', () => {
+    const ms = getCurrentTimeMs();
+    const aMs = state.doc.loop.aMs ?? Math.max(0, ms - 8000);
+    if (ms <= aMs) {
+      say('終點 B 必須晚於起點 A。');
+      return;
+    }
+    state.doc.loop = { aMs, bMs: ms };
+    state.loopEnabled = true;
+    renderLoopReadout();
+    void persistCurrentDoc();
+    say(`已設循環區間：${formatTimeMs(aMs)} → ${formatTimeMs(ms)}（循環已開啟）`);
+  });
+  els.toggleLoopBtn.addEventListener('click', () => {
+    if (!state.loopEnabled && (state.doc.loop.aMs === null || state.doc.loop.bMs === null)) {
+      say('請先設定 A 點與 B 點，才能開啟循環。');
+      return;
+    }
+    state.loopEnabled = !state.loopEnabled;
+    renderLoopReadout();
+    say(state.loopEnabled ? 'A-B 循環已開啟。' : 'A-B 循環已關閉。');
+  });
+  els.clearLoopBtn.addEventListener('click', () => {
+    state.doc.loop = { aMs: null, bMs: null };
+    state.loopEnabled = false;
+    renderLoopReadout();
+    void persistCurrentDoc();
+    say('已清除 A-B 區間。');
+  });
+
+  // 教學濾鏡
+  for (const btn of document.querySelectorAll('.filter-btn')) {
+    btn.addEventListener('click', () => {
+      state.filter = /** @type {any} */ (btn.getAttribute('data-filter'));
+      state.lastPaintedStep = -2;
+      renderVisualizerMeta();
+      renderClockFrame(getCurrentTimeMs());
+    });
+  }
+
+  // 盲聽毛玻璃（Peek to Check）
+  els.blindToggleBtn.addEventListener('click', () => {
+    state.blindEnabled = !state.blindEnabled;
+    state.peeking = false;
+    renderVisualizerMeta();
+    say(state.blindEnabled ? '盲聽遮罩已蓋上。按住遮罩（或按住 P 鍵）可暫時掀開對答案。' : '已關閉盲聽遮罩。');
+  });
+  const startPeek = () => {
+    if (!state.blindEnabled) return;
+    state.peeking = true;
+    els.blindVeil.classList.add('is-peeking');
+  };
+  const endPeek = () => {
+    state.peeking = false;
+    els.blindVeil.classList.remove('is-peeking');
+  };
+  els.blindVeil.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    startPeek();
+  });
+  els.blindVeil.addEventListener('pointerup', endPeek);
+  els.blindVeil.addEventListener('pointercancel', endPeek);
+  els.blindVeil.addEventListener('pointerleave', endPeek);
+  els.blindVeil.addEventListener('keydown', (ev) => {
+    if (ev.key === ' ' || ev.key === 'Enter') {
+      ev.preventDefault();
+      startPeek();
+    }
+  });
+  els.blindVeil.addEventListener('keyup', (ev) => {
+    if (ev.key === ' ' || ev.key === 'Enter') endPeek();
+  });
+
+  // 免影片試聽與輕量提示音
+  els.patternPreviewBtn.addEventListener('click', togglePatternPreview);
+  els.audioCueToggle.addEventListener('change', () => {
+    state.audioCueEnabled = els.audioCueToggle.checked;
+    if (state.audioCueEnabled) cueEngine.unlock();
+    say(state.audioCueEnabled ? '已開啟輕量提示音（會配合目前濾鏡敲響）。' : '已關閉提示音。');
+  });
+  els.audioCueVolume.addEventListener('input', () => {
+    cueEngine.setVolume(Number(els.audioCueVolume.value) / 100);
+  });
+  els.audioCueOffset.addEventListener('input', () => {
+    state.audioCueOffsetMs = Number(els.audioCueOffset.value) || 0;
+    els.audioCueOffsetOut.textContent = `${state.audioCueOffsetMs > 0 ? '+' : ''}${state.audioCueOffsetMs} ms`;
+  });
+
+  // 打拍工作區
+  els.tapDownbeatBtn.addEventListener('click', tapDownbeat);
+  els.tapBridgeBtn.addEventListener('click', tapBridgeFour);
+  els.quickGridBtn.addEventListener('click', () => {
+    const startMs = getCurrentTimeMs();
+    const bpm = clampBpm(Number(els.fallbackBpmInput.value) || state.doc.fallbackBpm || 180);
+    const phraseMs = (8 * 60_000) / bpm;
+    const anchors = normalizeAnchors(state.doc.anchors || []);
+    const dir = anchors.at(-1)?.clave || '3-2';
+    for (let i = 0; i < 4; i++) {
+      anchors.push({ ms: Math.round(startMs + i * phraseMs), beats: 8, clave: dir });
+    }
+    state.doc.fallbackBpm = bpm;
+    updateAnchors(anchors, `已從 ${formatTimeMs(startMs)} 依 ${bpm} BPM 鋪設 4 句起點，可再用 ±50ms 微調。`);
+  });
+  els.clearAnchorsBtn.addEventListener('click', () => updateAnchors([], '已清空所有節拍錨點。'));
+  els.claveTypeSelect.addEventListener('change', () => {
+    state.doc.claveType = els.claveTypeSelect.value === 'rumba' ? 'rumba' : 'son';
+    state.lastPaintedStep = -2;
+    renderClockFrame(getCurrentTimeMs());
+    void persistCurrentDoc();
+  });
+  els.fallbackBpmInput.addEventListener('change', () => {
+    state.doc.fallbackBpm = clampBpm(Number(els.fallbackBpmInput.value));
+    els.fallbackBpmInput.value = String(state.doc.fallbackBpm);
+    renderClockFrame(getCurrentTimeMs());
+    void persistCurrentDoc();
+  });
+
+  // 新增／編輯筆記
+  els.grabTimeBtn.addEventListener('click', () => {
+    els.noteStartInput.value = formatTimeMs(getCurrentTimeMs());
+    els.noteTextInput.focus();
+  });
+  els.applyLoopToNoteBtn.addEventListener('click', () => {
+    const loop = state.doc?.loop;
+    if (!loop || loop.aMs === null || loop.bMs === null) {
+      say('尚未設定完整 A-B 區間。');
+      return;
+    }
+    els.noteStartInput.value = formatTimeMs(loop.aMs);
+    els.noteEndInput.value = formatTimeMs(loop.bMs);
+  });
+  for (const chip of els.noteTagPicker.querySelectorAll('.tag-chip')) {
+    chip.addEventListener('click', () => {
+      state.selectedTag = chip.getAttribute('data-tag') || 'tip';
+      renderTagPicker();
+    });
+  }
+  els.noteForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const startMs = els.noteStartInput.value.trim()
+      ? parseTimeString(els.noteStartInput.value)
+      : getCurrentTimeMs();
+    if (startMs === null) {
+      say('起點時間格式無效，請輸入如 0:12.5 或 12.5。');
+      return;
+    }
+    const endRaw = els.noteEndInput.value.trim();
+    let endMs;
+    if (endRaw) {
+      const parsed = parseTimeString(endRaw);
+      if (parsed === null || parsed <= startMs) {
+        say('終點時間必須大於起點時間。');
+        return;
+      }
+      endMs = parsed;
+    }
+    const text = els.noteTextInput.value.trim().slice(0, 1000);
+    if (!text) {
+      say('請輸入筆記內容再儲存。');
+      return;
+    }
+
+    if (state.editingNote) {
+      const targetLayer = state.doc.layers.find((l) => l.id === state.editingNote.layerId);
+      const targetNote = targetLayer?.notes.find((n) => n.id === state.editingNote.noteId);
+      if (targetNote) {
+        targetNote.startMs = startMs;
+        if (endMs !== undefined) targetNote.endMs = endMs;
+        else delete targetNote.endMs;
+        targetNote.tag = state.selectedTag;
+        targetNote.text = text;
+        targetNote.updatedAt = new Date().toISOString();
+        targetLayer.notes.sort((a, b) => a.startMs - b.startMs);
+      }
+      state.editingNote = null;
+      els.noteSubmitBtn.textContent = '加入筆記';
+      say('已更新筆記。');
+    } else {
+      const writeTeacher = state.profile.role === 'teacher' && state.unlockTeacher;
+      const targetId = writeTeacher ? 'teacher-default' : 'student-local';
+      let targetLayer = state.doc.layers.find((l) => l.id === targetId);
+      if (!targetLayer) {
+        targetLayer = {
+          id: targetId,
+          role: writeTeacher ? 'teacher' : 'student',
+          author: writeTeacher ? (state.profile.author || '老師') : (state.profile.author || '我'),
+          notes: [],
+        };
+        state.doc.layers.push(targetLayer);
+      } else if (!writeTeacher) {
+        targetLayer.author = state.profile.author || '我';
+      }
+      const newNote = {
+        id: `n-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        startMs,
+        tag: state.selectedTag,
+        text,
+        updatedAt: new Date().toISOString(),
+      };
+      if (endMs !== undefined) newNote.endMs = endMs;
+      targetLayer.notes.push(newNote);
+      targetLayer.notes.sort((a, b) => a.startMs - b.startMs);
+      say(`已新增一則 ${TAG_LABELS[state.selectedTag]} 筆記於 ${formatTimeMs(startMs)}。`);
+    }
+
+    els.noteTextInput.value = '';
+    els.noteEndInput.value = '';
+    renderLayerFilterOptions();
+    renderNotesList();
+    void persistCurrentDoc();
+  });
+
+  els.layerFilterSelect.addEventListener('change', () => {
+    state.layerFilter = els.layerFilterSelect.value;
+    renderNotesList();
+  });
+  els.tagFilterSelect.addEventListener('change', () => {
+    state.tagFilter = els.tagFilterSelect.value;
+    renderNotesList();
+  });
+
+  // 分享與匯入 Modal
+  els.openShareBtn.addEventListener('click', () => openShareDialog('export'));
+  els.shareDialogClose.addEventListener('click', () => els.shareDialog.close());
+  // Safari 等尚未支援 closedby="any" 之瀏覽器輕量點擊背景關閉回退
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    els.shareDialog.addEventListener('click', (event) => {
+      if (event.target !== els.shareDialog) return;
+      const rect = els.shareDialog.getBoundingClientRect();
+      const inside = (
+        rect.top <= event.clientY &&
+        event.clientY <= rect.top + rect.height &&
+        rect.left <= event.clientX &&
+        event.clientX <= rect.left + rect.width
+      );
+      if (!inside) els.shareDialog.close();
+    });
+  }
+  els.tabExport.addEventListener('click', () => switchDialogTab('export'));
+  els.tabImport.addEventListener('click', () => switchDialogTab('import'));
+  els.shareIncBeatmap.addEventListener('change', () => void refreshShareUrl());
+  els.shareIncTeacher.addEventListener('change', () => void refreshShareUrl());
+
+  els.copyShareUrlBtn.addEventListener('click', async () => {
+    const val = els.shareUrlOutput.value;
+    if (!val) return;
+    try {
+      await navigator.clipboard.writeText(val);
+      say('已複製分享連結！直接貼到 LINE 群組即可開啟。');
+    } catch {
+      els.shareUrlOutput.select();
+      say('已全選連結，請手動複製（Ctrl/Cmd + C）。');
+    }
+  });
+
+  els.downloadJsonBtn.addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(state.doc, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `clavepad-${state.doc.vid}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    say('已下載 JSON 共筆檔。');
+  });
+
+  els.parseImportBtn.addEventListener('click', async () => {
+    try {
+      const decoded = await decodeSharePayload(els.importUrlInput.value);
+      showImportPreview(decoded);
+    } catch (err) {
+      els.importPreviewBox.hidden = true;
+      els.importErrorMsg.hidden = false;
+      els.importErrorMsg.textContent = err instanceof Error ? err.message : '解析失敗。';
+    }
+  });
+
+  els.importJsonInput.addEventListener('change', async () => {
+    const file = els.importJsonInput.files?.[0];
+    els.importJsonInput.value = '';
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      showImportPreview(validateDocument(parsed));
+    } catch (err) {
+      els.importPreviewBox.hidden = true;
+      els.importErrorMsg.hidden = false;
+      els.importErrorMsg.textContent = err instanceof Error ? err.message : 'JSON 格式無效。';
+    }
+  });
+
+  els.confirmMergeBtn.addEventListener('click', async () => {
+    if (!state.pendingImportDoc) return;
+    const inc = state.pendingImportDoc;
+    // 若匯入歌曲與目前歌曲不同，先載入目標歌曲再合併，避免混在一起
+    if (inc.vid !== state.doc.vid) {
+      await loadSongByVid(inc.vid, { title: inc.title });
+    }
+    const { document: merged, summary } = mergeDocuments(state.doc, inc, {
+      importBeatMap: els.mergeIncBeatmap.checked,
+      importTeacher: els.mergeIncTeacher.checked,
+      importPeerLayers: els.mergeIncPeers.checked,
+    });
+    state.doc = merged;
+    state.pendingImportDoc = null;
+    els.importPreviewBox.hidden = true;
+    els.importUrlInput.value = '';
+    renderAllUi();
+    await persistCurrentDoc();
+    els.shareDialog.close();
+    say(`已安全疊加：新增 ${summary.addedNotes} 則筆記、${summary.addedLayers} 個圖層${summary.updatedBeatMap ? '、已更新節拍底圖' : ''}。`);
+  });
+
+  // 全域快捷鍵（輸入框內停用）
+  document.addEventListener('keydown', (ev) => {
+    const target = /** @type {HTMLElement | null} */ (ev.target);
+    if (
+      target &&
+      (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)
+    ) {
+      return;
+    }
+    if (els.shareDialog.open || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+
+    const key = ev.key.toLowerCase();
+    if (ev.code === 'Space' && !ev.repeat) {
+      ev.preventDefault();
+      togglePlayPause();
+    } else if (key === 'p' && state.blindEnabled) {
+      startPeek();
+    } else if (key === 'a' && !ev.repeat) {
+      els.setABtn.click();
+    } else if (key === 'b' && !ev.repeat) {
+      els.setBBtn.click();
+    } else if (key === 'l' && !ev.repeat) {
+      els.toggleLoopBtn.click();
+    } else if (key === 'n' && !ev.repeat) {
+      ev.preventDefault();
+      els.grabTimeBtn.click();
+    } else if (key === 't' && !ev.repeat) {
+      tapDownbeat();
+    } else if (key === '4' && !ev.repeat) {
+      tapBridgeFour();
+    } else if (ev.key === '[' && !ev.repeat) {
+      els.prevPhraseBtn.click();
+    }
+  });
+
+  document.addEventListener('keyup', (ev) => {
+    if (ev.key.toLowerCase() === 'p') endPeek();
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) cueEngine.suspend();
+  });
+  window.addEventListener('pagehide', () => {
+    cueEngine.suspend();
+    if (state.localObjectUrl) URL.revokeObjectURL(state.localObjectUrl);
+  });
+}
+
+/* ---------------- 啟動入口 ---------------- */
+
+async function init() {
+  bindEvents();
+  startLoop();
+
+  // 檢查網址是否帶有 #m=... 分享共筆連結
+  const rawHash = window.location.hash;
+  if (rawHash && rawHash.includes('m=')) {
+    try {
+      const incoming = await decodeSharePayload(rawHash);
+      await loadSongByVid(incoming.vid, { title: incoming.title });
+      els.importUrlInput.value = window.location.href;
+      showImportPreview(incoming);
+      openShareDialog('import');
+      say(`已偵測到分享共筆「${incoming.title}」，請確認要疊加的圖層（不會覆蓋原有筆記）。`);
+      return;
+    } catch (err) {
+      say(`網址分享內容無法讀取：${err instanceof Error ? err.message : '格式無效'}`);
+    }
+  }
+
+  await loadSongByVid(PRESET_SONGS[0].vid);
+}
+
+void init();

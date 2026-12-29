@@ -1,0 +1,12 @@
+{
+  "name": "clavepad-salsa-notes",
+  "version": "0.1.0",
+  "description": "Zero-backend Salsa YouTube accent visualizer and layered collaborative notes (Beat Subtitle).",
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "dev": "bun run server.ts",
+    "test": "bun test"
+  }
+}
