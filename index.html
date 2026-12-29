@@ -172,10 +172,30 @@
             </div>
           </div>
 
-          <div class="speed-bar">
-            <span class="speed-label">播放速度</span>
-            <div id="speed-buttons" class="speed-buttons" role="group" aria-label="播放速度"></div>
-            <span id="speed-note" class="hint-inline">YouTube 僅提供影片回報的固定檔位</span>
+          <div class="speed-bar" role="region" aria-label="播放速度控制">
+            <div class="speed-slider-row">
+              <label for="speed-slider" class="speed-label">播放速度</label>
+              <div class="speed-control-main">
+                <button type="button" id="speed-down-btn" class="mini-btn speed-step-btn" aria-label="降低播放速度 0.05 倍" title="降低播放速度（Shift+,）">-0.05×</button>
+                <input
+                  type="range"
+                  id="speed-slider"
+                  class="speed-slider"
+                  min="0.25"
+                  max="2"
+                  step="0.05"
+                  value="1"
+                  aria-valuetext="1.00 倍速"
+                >
+                <output id="speed-value-out" for="speed-slider" class="meta-mono speed-value-out">1.00×</output>
+                <button type="button" id="speed-up-btn" class="mini-btn speed-step-btn" aria-label="提高播放速度 0.05 倍" title="提高播放速度（Shift+.）">+0.05×</button>
+                <button type="button" id="speed-reset-btn" class="mini-btn speed-step-btn" aria-label="重設播放速度為 1 倍速" title="還原原速（0）">1×</button>
+              </div>
+            </div>
+            <div class="speed-meta-row">
+              <div id="speed-buttons" class="speed-buttons" role="group" aria-label="常用速度預設"></div>
+              <span id="speed-note" class="hint-inline">YouTube 僅提供影片回報的固定檔位；需要 0.85× 可改選本機音檔</span>
+            </div>
           </div>
         </section>
 
@@ -364,7 +384,7 @@
     <!-- 快捷鍵與隱私說明 -->
     <footer class="site-footer shell-inline">
       <p class="footer-shortcuts">
-        快捷鍵：<kbd>Space</kbd> 播／停 · <kbd>P</kbd> 按住偷看盲聽 · <kbd>A</kbd>／<kbd>B</kbd> 設區間 · <kbd>L</kbd> 循環 · <kbd>N</kbd> 抓時間記筆記 · <kbd>C</kbd> 秒標 Conga · <kbd>T</kbd> 點第 1 拍 · <kbd>4</kbd> 標 4 拍過門
+        快捷鍵：<kbd>Space</kbd> 播／停 · <kbd>P</kbd> 按住偷看盲聽 · <kbd>A</kbd>／<kbd>B</kbd> 設區間 · <kbd>L</kbd> 循環 · <kbd>Shift+,</kbd>／<kbd>Shift+.</kbd> 調速 · <kbd>0</kbd> 還原 1× · <kbd>N</kbd> 抓時間記筆記 · <kbd>C</kbd> 秒標 Conga · <kbd>T</kbd> 點第 1 拍 · <kbd>4</kbd> 標 4 拍過門
       </p>
       <p class="footer-meta">
         零後端、免帳號：筆記僅存於你的瀏覽器。嵌入播放使用 YouTube API Services，使用即代表同意

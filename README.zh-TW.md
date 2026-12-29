@@ -16,6 +16,7 @@
 - **盲聽毛玻璃（Peek to Check）**：預設可以先蓋上霧面玻璃，純靠耳朵踩步；覺得快跑拍時按住畫面（或按住鍵盤 `P` 鍵）掀開偷看對答案，放開又蓋回去！
 - **輕量提示音**：不用一直看螢幕，可以開一點點木魚 Clave 或 Conga 聲音陪著練耳朵，也能在沒播影片時直接試聽拍型。
 - **雙引擎播放**：遇到 YouTube 限制嵌入（例如 Error 150 / 101）或有廣告干擾時，一鍵改選本機 MP3 / MP4 音檔，照樣套用同一份共筆，還能真正用 `0.85×` 慢速跟無縫 A-B 循環。
+- **細緻播放速度滑桿與快捷鍵**：本機音檔可用滑桿或 `Shift+,`／`Shift+.` 每 `0.05×` 微調（`0.25×`–`2.00×`），特別補齊 Salsa 最實用的 `0.85×／0.90×` 黃金練耳區間且慢放不變調；按 `0` 鍵一鍵回到原速 `1.00×`。若在 YouTube 播放遇到固定檔位限制，畫面也會誠實顯示實際貼齊的速度，不騙人。
 
 ## 為什麼獨立 Repo（不與 Dance Stamp 硬綁）
 
@@ -75,6 +76,11 @@
 4. `OYtHvS7n7ic` — **Marc Anthony, NATHY PELUSO - Como en el Idilio (Official Video)**（marcanthonyVEVO，4:34）— 此環境檢查回傳 `UNPLAYABLE`（恰好可用來測試錯誤診斷與本機音檔切換備援）
 
 > 預載的錨點與筆記均明確標註 `[示範範本]`，僅用於展示三層結構與教學濾鏡操作，並非由自動偵測分析真實音訊產生。
+
+### 5. 細緻播放速度控制（`src/speed-control.js`）
+- **純運算模組（零 DOM）**：將 `clampSpeed`（`0.25×`–`2.00×`、以 `Math.round(clamped * 20) / 20` 避開浮點誤差）、`formatSpeedLabel`、`resolveAppliedSpeed` 與 `stepSpeed` 抽離至 `src/speed-control.js` 並附單元測試。
+- **雙引擎誠實回報**：本機音檔啟用 `preservesPitch`（含 `webkitPreservesPitch`／`mozPreservesPitch` 檢查）提供連續 `0.05×` 微調；YouTube IFrame API 僅接受離散檔位，滑桿可連續移動避免鍵盤方向鍵卡住，並由 `<output>`、`aria-valuetext` 與提示列誠實回報請求值與實際貼齊檔位，同時把實際倍速同步至 `smoothClock`。
+- **原生滑桿樣式與回退**：`<input type="range" id="speed-slider">` 分離 WebKit 與 Firefox 偽元素規則，透過 CSS `progress()` 計算軌道填滿比例並提供 `@supports not` `calc()` 與 JS `--attr-min`／`--attr-max`／`--control-value` 回退，軌道與背景維持 >= 3:1 對比。
 
 ## 本地開發與測試
 

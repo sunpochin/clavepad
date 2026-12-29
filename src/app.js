@@ -34,8 +34,18 @@ import { loadDocument, loadProfile, saveDocument, saveProfile } from './storage.
 import { createBlankDocument, findPresetByVid, PRESET_SONGS } from './songs.js';
 import { getSafeSponsorUrl, SITE_CONFIG } from './site-config.js';
 import { buildInstantStampResult, decideTagChipAction } from './quick-stamp.js';
+import {
+  clampSpeed,
+  DEFAULT_YOUTUBE_RATES,
+  formatSpeedLabel,
+  QUICK_SPEED_PRESETS,
+  resolveAppliedSpeed,
+  SPEED_MAX,
+  SPEED_MIN,
+  SPEED_STEP,
+  stepSpeed,
+} from './speed-control.js';
 
-const LOCAL_SPEEDS = [0.5, 0.75, 0.85, 1, 1.25];
 const TAG_LABELS = { conga: 'Conga', clave: 'Clave', move: '動作', break: '斷拍', tip: '提醒' };
 const FILTER_LEGENDS = {
   '1-5': '只看 1 & 5：抓每個 8 拍的重起點（◆ 第 1 拍 / 第 5 拍），適合剛入門建立身體脈動。',
@@ -73,8 +83,9 @@ const state = {
   blindEnabled: false,
   peeking: false,
   loopEnabled: false,
+  requestedRate: 1,
   playbackRate: 1,
-  availableRates: [0.5, 0.75, 1, 1.25, 1.5],
+  availableRates: [...DEFAULT_YOUTUBE_RATES],
   audioCueEnabled: false,
   audioCueOffsetMs: 0,
   isPlaying: false,
@@ -163,6 +174,11 @@ const els = {
   toggleLoopBtn: /** @type {HTMLButtonElement} */ ($('toggle-loop-btn')),
   clearLoopBtn: /** @type {HTMLButtonElement} */ ($('clear-loop-btn')),
   loopReadout: $('loop-range-readout'),
+  speedSlider: /** @type {HTMLInputElement} */ ($('speed-slider')),
+  speedValueOut: /** @type {HTMLOutputElement} */ ($('speed-value-out')),
+  speedDownBtn: /** @type {HTMLButtonElement} */ ($('speed-down-btn')),
+  speedUpBtn: /** @type {HTMLButtonElement} */ ($('speed-up-btn')),
+  speedResetBtn: /** @type {HTMLButtonElement} */ ($('speed-reset-btn')),
   speedButtons: $('speed-buttons'),
   speedNote: $('speed-note'),
   claveDirBadge: $('clave-dir-badge'),
@@ -347,6 +363,8 @@ function applyIframePrivacyAttrs(player) {
 
 async function mountYouTubeVideo(vid, useStandardHost = false) {
   state.mode = 'youtube';
+  state.availableRates = [...DEFAULT_YOUTUBE_RATES];
+  state.playbackRate = resolveAppliedSpeed(state.requestedRate, 'youtube', state.availableRates).appliedRate;
   state.ytReady = false;
   state.isPlaying = false;
   smoothClock.reset(0);
@@ -356,6 +374,7 @@ async function mountYouTubeVideo(vid, useStandardHost = false) {
   els.engineBadge.textContent = 'YouTube 嵌入';
   els.engineBadge.className = 'badge badge-yt';
   hidePlayerError();
+  renderSpeedButtons();
 
   if (!useStandardHost) {
     state.ytHost = 'https://www.youtube-nocookie.com';
@@ -433,7 +452,17 @@ async function mountYouTubeVideo(vid, useStandardHost = false) {
         syncPlayButtonText();
       },
       onPlaybackRateChange: (ev) => {
-        state.playbackRate = ev.data || 1;
+        if (state.mode !== 'youtube') return;
+        const reported = Number(ev.data);
+        const nextRate = Number.isFinite(reported) && reported > 0 ? reported : 1;
+        state.playbackRate = nextRate;
+        // 若使用者直接從 YouTube 齒輪改速，同步更新 requestedRate 以免殘留舊的貼齊提示
+        if (Math.abs(state.requestedRate - nextRate) >= 0.01) {
+          const currentResolution = resolveAppliedSpeed(state.requestedRate, 'youtube', state.availableRates);
+          if (Math.abs(currentResolution.appliedRate - nextRate) >= 0.01) {
+            state.requestedRate = nextRate;
+          }
+        }
         smoothClock.setPlaying(state.isPlaying, performance.now(), state.playbackRate);
         renderSpeedButtons();
       },
@@ -456,6 +485,24 @@ async function mountYouTubeVideo(vid, useStandardHost = false) {
   });
 }
 
+/**
+ * 啟用本機媒體變速不變調（含 WebKit／Gecko 廠商屬性檢查）。
+ * 必須在設定 playbackRate 之前套用，確保慢放練習 Salsa 時維持原音高。
+ * @param {HTMLMediaElement} mediaEl
+ */
+function enablePreservesPitch(mediaEl) {
+  if ('preservesPitch' in mediaEl) {
+    mediaEl.preservesPitch = true;
+  }
+  const vendorMedia = /** @type {any} */ (mediaEl);
+  if ('webkitPreservesPitch' in vendorMedia) {
+    vendorMedia.webkitPreservesPitch = true;
+  }
+  if ('mozPreservesPitch' in vendorMedia) {
+    vendorMedia.mozPreservesPitch = true;
+  }
+}
+
 function updateAvailableYtRates() {
   if (state.mode !== 'youtube' || !state.ytPlayer?.getAvailablePlaybackRates) {
     renderSpeedButtons();
@@ -463,7 +510,14 @@ function updateAvailableYtRates() {
   }
   const rates = state.ytPlayer.getAvailablePlaybackRates();
   if (Array.isArray(rates) && rates.length > 0) {
-    state.availableRates = rates;
+    const valid = rates.filter((r) => typeof r === 'number' && Number.isFinite(r) && r > 0);
+    if (valid.length > 0) {
+      state.availableRates = valid;
+    }
+  }
+  const current = state.ytPlayer.getPlaybackRate?.();
+  if (typeof current === 'number' && Number.isFinite(current) && current > 0) {
+    state.playbackRate = current;
   }
   renderSpeedButtons();
 }
@@ -482,15 +536,15 @@ function mountLocalMedia(file) {
   els.ytMount.hidden = true;
   els.localPlayer.hidden = false;
   els.localPlayer.src = state.localObjectUrl;
-  els.localPlayer.playbackRate = state.playbackRate;
+  enablePreservesPitch(els.localPlayer);
+  state.availableRates = [...QUICK_SPEED_PRESETS];
   els.engineBadge.textContent = '本機音檔模式';
   els.engineBadge.className = 'badge badge-local';
-  els.songSubtitle.textContent = `已掛載本機檔：${file.name}（保留目前共筆、支援 0.85× 與無縫 A-B 循環）`;
-  state.availableRates = LOCAL_SPEEDS;
+  els.songSubtitle.textContent = `已掛載本機檔：${file.name}（保留目前共筆、支援 0.25×–2.00× 微調與無縫 A-B 循環）`;
   state.lastKnownPlayerDurationMs = 0;
-  renderSpeedButtons();
+  applySpeed(state.requestedRate, false);
   renderTimelineBar();
-  say(`已切換至本機音檔「${file.name}」，可自由使用 0.85× 與無縫 A-B 循環。`);
+  say(`已切換至本機音檔「${file.name}」，可自由使用 0.25×–2.00×（每 0.05× 微調，保留原音高）與無縫 A-B 循環。`);
 }
 
 /* ---------------- 社群 CC0 節拍底圖提示 ---------------- */
@@ -611,30 +665,89 @@ function renderPresetButtons() {
   els.presetList.replaceChildren(...nodes);
 }
 
-function renderSpeedButtons() {
-  const rates = state.mode === 'local' ? LOCAL_SPEEDS : state.availableRates;
-  const nodes = rates.map((r) => {
+/**
+ * 集中套用播放速度至目前引擎（local 或 youtube），並同步平滑時鐘與介面讀數。
+ * @param {number} requestedRate
+ * @param {boolean} [announce]
+ */
+function applySpeed(requestedRate, announce = false) {
+  const resolved = resolveAppliedSpeed(requestedRate, state.mode, state.availableRates);
+  state.requestedRate = resolved.requestedRate;
+  state.playbackRate = resolved.appliedRate;
+
+  if (state.mode === 'local') {
+    enablePreservesPitch(els.localPlayer);
+    els.localPlayer.playbackRate = resolved.appliedRate;
+  } else if (state.ytReady && state.ytPlayer?.setPlaybackRate) {
+    const ytCurrent = state.ytPlayer.getPlaybackRate?.();
+    if (typeof ytCurrent !== 'number' || Math.abs(ytCurrent - resolved.appliedRate) >= 0.001) {
+      state.ytPlayer.setPlaybackRate(resolved.appliedRate);
+    }
+  }
+
+  smoothClock.setPlaying(state.isPlaying, performance.now(), resolved.appliedRate);
+  renderSpeedButtons(resolved);
+
+  if (announce) {
+    if (resolved.snapped) {
+      say(`已貼齊 YouTube 固定檔位 ${formatSpeedLabel(resolved.appliedRate)}（請求 ${formatSpeedLabel(resolved.requestedRate)}）；需要精準微調可改選本機音檔。`);
+    } else {
+      say(`播放速度已設為 ${formatSpeedLabel(resolved.appliedRate)}。`);
+    }
+  }
+}
+
+function renderSpeedButtons(resolvedOverride = null) {
+  const resolved = resolvedOverride || resolveAppliedSpeed(state.requestedRate, state.mode, state.availableRates);
+  const applied = resolvedOverride ? resolved.appliedRate : state.playbackRate;
+  const isLocal = state.mode === 'local';
+
+  // 滑桿保留使用者請求值，避免 YouTube 離散貼齊時用鍵盤方向鍵操作被拉回卡死；
+  // 實際播放速度由 <output>、aria-valuetext、preset aria-pressed 與 #speed-note 誠實回報
+  const sliderVal = resolved.requestedRate;
+  els.speedSlider.min = String(SPEED_MIN);
+  els.speedSlider.max = String(SPEED_MAX);
+  els.speedSlider.step = String(SPEED_STEP);
+  els.speedSlider.value = String(sliderVal);
+  // 同步給尚未支援 CSS attr() type(<number>) 的瀏覽器（如 Safari）計算軌道填滿比例
+  els.speedSlider.style.setProperty('--attr-min', String(SPEED_MIN));
+  els.speedSlider.style.setProperty('--attr-max', String(SPEED_MAX));
+  els.speedSlider.style.setProperty('--control-value', String(sliderVal));
+
+  const appliedLabel = formatSpeedLabel(applied);
+  const valueText = resolved.snapped
+    ? `實際 ${applied.toFixed(2)} 倍速（已將 ${resolved.requestedRate.toFixed(2)} 倍速貼齊 YouTube 固定檔位）`
+    : `${applied.toFixed(2)} 倍速`;
+  els.speedSlider.setAttribute('aria-valuetext', valueText);
+  els.speedValueOut.textContent = appliedLabel;
+
+  els.speedDownBtn.textContent = isLocal ? '-0.05×' : '− 降檔';
+  els.speedDownBtn.title = isLocal ? '降低播放速度 0.05×（Shift+,）' : '切到較慢的 YouTube 固定檔位（Shift+,）';
+  els.speedDownBtn.setAttribute('aria-label', isLocal ? '降低播放速度 0.05 倍' : '降低至較慢的 YouTube 速度檔位');
+
+  els.speedUpBtn.textContent = isLocal ? '+0.05×' : '+ 升檔';
+  els.speedUpBtn.title = isLocal ? '提高播放速度 0.05×（Shift+.）' : '切到較快的 YouTube 固定檔位（Shift+.）';
+  els.speedUpBtn.setAttribute('aria-label', isLocal ? '提高播放速度 0.05 倍' : '提高至較快的 YouTube 速度檔位');
+
+  const nodes = QUICK_SPEED_PRESETS.map((r) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'speed-btn';
-    btn.textContent = `${r}×`;
-    btn.setAttribute('aria-pressed', String(Math.abs(state.playbackRate - r) < 0.01));
+    const isApplied = Math.abs(applied - r) < 0.01;
+    const isRequestedSnap = !isLocal && resolved.snapped && Math.abs(resolved.requestedRate - r) < 0.01;
+    if (isRequestedSnap) {
+      btn.classList.add('is-snapped');
+      btn.title = `YouTube 會貼齊至 ${appliedLabel}`;
+    }
+    btn.textContent = formatSpeedLabel(r);
+    btn.setAttribute('aria-pressed', String(isApplied));
     btn.addEventListener('click', () => {
-      state.playbackRate = r;
-      if (state.mode === 'local') {
-        els.localPlayer.playbackRate = r;
-      } else if (state.ytReady && state.ytPlayer?.setPlaybackRate) {
-        state.ytPlayer.setPlaybackRate(r);
-      }
-      smoothClock.setPlaying(state.isPlaying, performance.now(), state.playbackRate);
-      renderSpeedButtons();
+      applySpeed(r, true);
     });
     return btn;
   });
   els.speedButtons.replaceChildren(...nodes);
-  els.speedNote.textContent = state.mode === 'local'
-    ? '本機模式支援 0.85× 細調與無縫 A-B 循環'
-    : 'YouTube 原生 API 僅提供固定倍速檔位；需要 0.85× 可改選本機音檔';
+  els.speedNote.textContent = resolved.note;
 }
 
 function renderBeatGrid(activeStep = -1, claveDir = '3-2') {
@@ -1728,6 +1841,32 @@ function bindEvents() {
     state.isPlaying = false;
     syncPlayButtonText();
   });
+  els.localPlayer.addEventListener('ratechange', () => {
+    if (state.mode !== 'local') return;
+    const reported = clampSpeed(els.localPlayer.playbackRate);
+    if (Math.abs(state.playbackRate - reported) >= 0.005) {
+      state.requestedRate = reported;
+      state.playbackRate = reported;
+      smoothClock.setPlaying(state.isPlaying, performance.now(), reported);
+      renderSpeedButtons();
+    }
+  });
+
+  // 細緻播放速度滑桿與微調按鈕
+  els.speedSlider.addEventListener('input', () => {
+    applySpeed(Number(els.speedSlider.value), false);
+  });
+  els.speedDownBtn.addEventListener('click', () => {
+    const next = stepSpeed(state.playbackRate, -1, state.mode, state.availableRates);
+    applySpeed(next, true);
+  });
+  els.speedUpBtn.addEventListener('click', () => {
+    const next = stepSpeed(state.playbackRate, 1, state.mode, state.availableRates);
+    applySpeed(next, true);
+  });
+  els.speedResetBtn.addEventListener('click', () => {
+    applySpeed(1, true);
+  });
 
   // 橫向時間軸視覺帶：點空白處跳轉，點圓點後的動作泡泡支援單手設 A-B 循環
   els.miniTimelineBar.addEventListener('click', (ev) => {
@@ -2314,6 +2453,16 @@ function bindEvents() {
       tapBridgeFour();
     } else if (ev.key === '[' && !ev.repeat) {
       els.prevPhraseBtn.click();
+    } else if (ev.shiftKey && (ev.key === '<' || ev.code === 'Comma')) {
+      ev.preventDefault();
+      const next = stepSpeed(state.playbackRate, -1, state.mode, state.availableRates);
+      applySpeed(next, true);
+    } else if (ev.shiftKey && (ev.key === '>' || ev.code === 'Period')) {
+      ev.preventDefault();
+      const next = stepSpeed(state.playbackRate, 1, state.mode, state.availableRates);
+      applySpeed(next, true);
+    } else if (!ev.shiftKey && ev.key === '0' && !ev.repeat) {
+      applySpeed(1, true);
     }
   });
 
