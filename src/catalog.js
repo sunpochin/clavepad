@@ -6,6 +6,50 @@ import { MAX_PAYLOAD_BYTES, validateDocument } from './share-codec.js';
 export const CATALOG_VID_RE = /^[A-Za-z0-9_-]{11}$/;
 
 const textEncoder = new TextEncoder();
+const UNSAFE_BASE_PATH_RE = /^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/\/)|[?#]/;
+
+/**
+ * 串流限額讀取 UTF-8 文字回應，避免伺服器省略或偽造 Content-Length 時整包緩衝進記憶體。
+ * @param {Response} response
+ * @param {number} maxBytes
+ * @param {AbortSignal | undefined} signal
+ * @returns {Promise<string | null>}
+ */
+async function readResponseTextBounded(response, maxBytes, signal) {
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      if (signal?.aborted) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        // 超過上限立即取消串流，不繼續下載多餘位元組
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (signal?.aborted) return null;
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  // fatal: true 可拒絕損毀的 UTF-8 位元組序列，交由外層 catch 安靜回傳 null
+  return new TextDecoder('utf-8', { fatal: true }).decode(merged);
+}
 
 /**
  * 以同源相對路徑（預設 `./catalog/<vid>.json`）安全讀取社群 CC0 節拍底圖。
@@ -35,7 +79,12 @@ export async function fetchCommunityBeatMap(vid, options = {}) {
     return null;
   }
 
-  const normalizedBase = (typeof basePath === 'string' && basePath.trim() ? basePath.trim() : './catalog').replace(/\/+$/, '');
+  const trimmedBase = typeof basePath === 'string' && basePath.trim() ? basePath.trim() : './catalog';
+  // 防禦性鎖定同源路徑：拒絕跨網域協定、// 協定相對路徑與 ? / # 注入
+  if (UNSAFE_BASE_PATH_RE.test(trimmedBase)) {
+    return null;
+  }
+  const normalizedBase = trimmedBase.replace(/\/+$/, '');
   const url = `${normalizedBase}/${vid}.json`;
 
   try {
@@ -54,7 +103,11 @@ export async function fetchCommunityBeatMap(vid, options = {}) {
     }
 
     let parsed;
-    if (typeof response.text === 'function') {
+    if (response.body && typeof response.body.getReader === 'function') {
+      const rawText = await readResponseTextBounded(response, MAX_PAYLOAD_BYTES, signal);
+      if (rawText === null || signal?.aborted) return null;
+      parsed = JSON.parse(rawText);
+    } else if (typeof response.text === 'function') {
       const rawText = await response.text();
       if (signal?.aborted) return null;
       if (textEncoder.encode(rawText).byteLength > MAX_PAYLOAD_BYTES) {
@@ -62,7 +115,7 @@ export async function fetchCommunityBeatMap(vid, options = {}) {
       }
       parsed = JSON.parse(rawText);
     } else if (typeof response.json === 'function') {
-      // 相容極簡測試 mock（未實作 .text() 時仍透過 validateDocument 檢查大小與結構）
+      // 相容極簡測試 mock（未實作 body/.text() 時仍透過 validateDocument 檢查大小與結構）
       parsed = await response.json();
       if (signal?.aborted) return null;
     } else {

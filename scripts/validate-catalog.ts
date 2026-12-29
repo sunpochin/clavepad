@@ -110,7 +110,11 @@ export async function validateCatalogDirectory(catalogDir = DEFAULT_CATALOG_DIR)
       errors.push(`不允許在 catalog/ 內建立子目錄：${entry.name}`);
       continue;
     }
-    if (!entry.isFile()) continue;
+    if (!entry.isFile()) {
+      // 拒絕符號連結等非一般檔案，避免驗證器誤放行指向外部路徑的檔案
+      errors.push(`不允許在 catalog/ 放置非一般檔案（例如符號連結）：${entry.name}`);
+      continue;
+    }
 
     if (FORBIDDEN_FILE_EXT_RE.test(entry.name)) {
       errors.push(`禁止在 catalog/ 存放影音檔：${entry.name}`);
@@ -152,6 +156,13 @@ export async function validateCatalogDirectory(catalogDir = DEFAULT_CATALOG_DIR)
       parsed = JSON.parse(rawText);
     } catch {
       errors.push(`JSON 語法無效：${entry.name}`);
+      continue;
+    }
+
+    // 還原 JSON 跳脫字元後再掃一次，避免以 \u003cscript\u003e 之類的編碼繞過文字掃描
+    const decodedSuspicious = findSuspiciousText(JSON.stringify(parsed));
+    if (decodedSuspicious) {
+      errors.push(`${entry.name} 包含可疑內容模式（解碼後）：${decodedSuspicious}`);
       continue;
     }
 
@@ -197,6 +208,12 @@ export async function validateCatalogDirectory(catalogDir = DEFAULT_CATALOG_DIR)
     indexParsed = JSON.parse(indexRaw);
   } catch {
     errors.push('index.json 語法無效。');
+    return { ok: false, entryCount: docsByVid.size, errors };
+  }
+
+  const indexDecodedSuspicious = findSuspiciousText(JSON.stringify(indexParsed));
+  if (indexDecodedSuspicious) {
+    errors.push(`index.json 包含可疑內容模式（解碼後）：${indexDecodedSuspicious}`);
     return { ok: false, entryCount: docsByVid.size, errors };
   }
 

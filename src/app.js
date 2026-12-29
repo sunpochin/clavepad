@@ -444,11 +444,13 @@ function showCatalogBanner(doc) {
 
 async function probeCommunityCatalog(vid, controller) {
   const catalogDoc = await fetchCommunityBeatMap(vid, { signal: controller.signal });
-  // 若查詢期間使用者已切歌、略過提示或打開匯入視窗，丟棄過期結果避免誤蓋畫面
+  // 同時比對 active controller 參照與 vid，確保舊 fetch 即使忽略 AbortSignal 也無法污染新歌曲的提示列
   if (
     controller.signal.aborted ||
+    state.catalogAbortController !== controller ||
     state.doc?.vid !== vid ||
     !catalogDoc ||
+    catalogDoc.vid !== vid ||
     state.dismissedCatalogVids.has(vid) ||
     els.shareDialog.open
   ) {
@@ -469,7 +471,7 @@ async function loadSongByVid(vid, opts = {}) {
   const preset = findPresetByVid(vid);
   const videoKey = `yt:${vid}`;
   const stored = await loadDocument(videoKey);
-  if (catalogController.signal.aborted) return;
+  if (state.catalogAbortController !== catalogController || catalogController.signal.aborted) return;
 
   let nextDoc;
   if (stored) {
@@ -1200,7 +1202,7 @@ function bindEvents() {
 
   // 社群 CC0 節拍底圖提示列：一律透過預覽視窗進行非破壞性合併，絕不覆蓋本機筆記
   els.catalogLoadBtn.addEventListener('click', () => {
-    if (!state.catalogSuggestion) return;
+    if (!state.catalogSuggestion || state.catalogSuggestion.vid !== state.doc?.vid) return;
     els.importUrlInput.value = '';
     showImportPreview(state.catalogSuggestion);
     openShareDialog('import');
@@ -1544,8 +1546,10 @@ function bindEvents() {
     if (!state.pendingImportDoc) return;
     const inc = state.pendingImportDoc;
     // 若匯入歌曲與目前歌曲不同，先載入目標歌曲再合併，避免混在一起
-    if (inc.vid !== state.doc.vid) {
+    if (inc.vid !== state.doc?.vid) {
       await loadSongByVid(inc.vid, { title: inc.title, skipCatalogPrompt: true });
+      // 若切換期間又被其他載入中止，絕不把舊匯入文件併入別首歌
+      if (state.doc?.vid !== inc.vid) return;
     }
     const { document: merged, summary } = mergeDocuments(state.doc, inc, {
       importBeatMap: els.mergeIncBeatmap.checked,

@@ -1,11 +1,12 @@
 /* 檔案用途：測試 CC0 靜態曲譜庫載入器、路徑穿越防護、Schema／原型污染阻擋、AbortSignal 取消、非破壞性合併與驗證腳本。所在層：單元測試。主要關聯：src/catalog.js、src/share-codec.js、scripts/validate-catalog.ts。 */
 
 import { describe, expect, test } from 'bun:test';
-import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fetchCommunityBeatMap } from '../src/catalog.js';
 import { MAX_PAYLOAD_BYTES, mergeDocuments } from '../src/share-codec.js';
+import { copyDir, isCatalogRuntimeFile } from '../scripts/build.ts';
 import { validateCatalogDirectory } from '../scripts/validate-catalog.ts';
 
 const VALID_VID = 'HEv0iBz4Xlc';
@@ -264,6 +265,140 @@ describe('validateCatalogDirectory', () => {
       expect(res.errors.some((e) => e.includes('孤立項目'))).toBe(true);
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('拒絕符號連結與經 \\uXXXX 跳脫的可疑 script 內容', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'clavepad-cat-sec-'));
+    try {
+      const targetPath = path.join(tmpDir, 'external.txt');
+      await writeFile(targetPath, '{}', 'utf8');
+      await symlink(targetPath, path.join(tmpDir, 'r2-N4hh2DWM.json'));
+      const escapedDoc = JSON.stringify(validCatalogDoc).replace(
+        '聽 4/4& 雙擊',
+        '\\u003cscript\\u003ealert(1)\\u003c/script\\u003e',
+      );
+      expect(escapedDoc.includes('<script')).toBe(false);
+      await writeFile(path.join(tmpDir, 'HEv0iBz4Xlc.json'), escapedDoc, 'utf8');
+      await writeFile(
+        path.join(tmpDir, 'index.json'),
+        JSON.stringify([
+          {
+            vid: 'HEv0iBz4Xlc',
+            title: 'CALLE VAPOR - NOCHECITA',
+            artist: 'Calle Vapor',
+            claveType: 'son',
+            anchorCount: 2,
+            updatedAt: '2026-12-29',
+            license: 'CC0-1.0',
+          },
+        ]),
+        'utf8',
+      );
+
+      const res = await validateCatalogDirectory(tmpDir);
+      expect(res.ok).toBe(false);
+      expect(res.errors.some((e) => e.includes('非一般檔案'))).toBe(true);
+      expect(res.errors.some((e) => e.includes('解碼後'))).toBe(true);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('catalog hardening regressions', () => {
+  test('拒絕跨網域、協定相對與含查詢參數的 basePath', async () => {
+    let fetchCalls = 0;
+    const mockFetch = async () => {
+      fetchCalls++;
+      return new Response(JSON.stringify(validCatalogDoc), { status: 200 });
+    };
+
+    const unsafeBases = [
+      'https://evil.example/catalog',
+      'http://evil.example/catalog',
+      '//evil.example/catalog',
+      'javascript:alert(1)',
+      './catalog?foo=1',
+      './catalog#frag',
+    ];
+    for (const basePath of unsafeBases) {
+      expect(await fetchCommunityBeatMap(VALID_VID, { basePath, fetchImpl: mockFetch })).toBeNull();
+    }
+    expect(fetchCalls).toBe(0);
+  });
+
+  test('串流回應超過上限時立即取消，且拒絕損毀 UTF-8 位元組與深層原型污染鍵', async () => {
+    let canceled = false;
+    let pulled = 0;
+    const chunk = new Uint8Array(200 * 1024).fill(0x78); // 'x'
+    const oversizedStream = new ReadableStream<Uint8Array>({
+      pull(ctrl) {
+        pulled++;
+        ctrl.enqueue(chunk);
+        if (pulled > 10) ctrl.close();
+      },
+      cancel() {
+        canceled = true;
+      },
+    });
+    const oversizedRes = await fetchCommunityBeatMap(VALID_VID, {
+      fetchImpl: async () => new Response(oversizedStream, { status: 200 }),
+    });
+    expect(oversizedRes).toBeNull();
+    expect(canceled).toBe(true);
+    expect(pulled).toBeLessThan(10);
+
+    const invalidUtf8 = new Uint8Array([0x7b, 0xff, 0xfe, 0x7d]);
+    const badUtf8Res = await fetchCommunityBeatMap(VALID_VID, {
+      fetchImpl: async () => new Response(invalidUtf8, { status: 200 }),
+    });
+    expect(badUtf8Res).toBeNull();
+
+    const nestedPolluted = `{"v":1,"vid":"${VALID_VID}","title":"ok","claveType":"son","fallbackBpm":168,"loop":{"aMs":null,"bMs":null},"anchors":[],"layers":[{"id":"t","role":"teacher","author":"a","notes":[{"id":"n1","startMs":0,"tag":"tip","text":"ok","constructor":{"prototype":{"x":1}}}]}]}`;
+    const pollutedRes = await fetchCommunityBeatMap(VALID_VID, {
+      fetchImpl: async () => new Response(nestedPolluted, { status: 200 }),
+    });
+    expect(pollutedRes).toBeNull();
+  });
+
+  test('即使 fetchImpl 忽略 AbortSignal 並晚到回傳，已中止的請求仍回傳 null', async () => {
+    const controller = new AbortController();
+    let resolveLate!: (res: Response) => void;
+    const pending = fetchCommunityBeatMap(VALID_VID, {
+      signal: controller.signal,
+      fetchImpl: async () =>
+        new Promise<Response>((resolve) => {
+          resolveLate = resolve;
+        }),
+    });
+    controller.abort();
+    resolveLate(new Response(JSON.stringify(validCatalogDoc), { status: 200 }));
+    expect(await pending).toBeNull();
+  });
+
+  test('copyDir 搭配 isCatalogRuntimeFile 僅複製頂層 .json 並排除 README.md、子目錄與符號連結', async () => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'clavepad-build-cat-'));
+    const srcDir = path.join(tmpRoot, 'catalog');
+    const destDir = path.join(tmpRoot, 'dist-catalog');
+    try {
+      await mkdir(path.join(srcDir, 'nested'), { recursive: true });
+      await writeFile(path.join(srcDir, 'index.json'), '[]', 'utf8');
+      await writeFile(path.join(srcDir, 'HEv0iBz4Xlc.json'), '{}', 'utf8');
+      await writeFile(path.join(srcDir, 'README.md'), '# docs', 'utf8');
+      await writeFile(path.join(srcDir, 'notes.txt'), 'secret', 'utf8');
+      await writeFile(path.join(srcDir, 'nested', 'sub.json'), '{}', 'utf8');
+      await symlink(path.join(srcDir, 'index.json'), path.join(srcDir, 'link.json'));
+
+      const stats = await copyDir(srcDir, destDir, {
+        fileFilter: isCatalogRuntimeFile,
+        recursive: false,
+      });
+      const copied = (await readdir(destDir)).sort();
+      expect(copied).toEqual(['HEv0iBz4Xlc.json', 'index.json']);
+      expect(stats.count).toBe(2);
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
     }
   });
 });
