@@ -1,0 +1,53 @@
+# 檔案用途：ClavePad CI 工作流（執行 bun test、bun run build 與 dist 打包產物隔離驗證）。所在層：GitHub Actions CI。主要關聯：package.json、scripts/build.ts。
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    name: Bun Test & Static Bundle Check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.2.14"
+
+      - name: Run unit tests
+        run: bun test
+
+      - name: Build static bundle
+        run: bun run build
+
+      - name: Verify dist contains only allowed runtime entries
+        run: |
+          set -euo pipefail
+          test -f dist/index.html
+          test -f dist/LICENSE
+          test -f dist/_headers
+          test -d dist/src
+
+          for entry in dist/* dist/.[!.]* dist/..?*; do
+            [ -e "$entry" ] || continue
+            name="$(basename "$entry")"
+            case "$name" in
+              index.html|LICENSE|_headers|src) ;;
+              *)
+                echo "ERROR: Unexpected non-runtime entry found in dist/: dist/$name"
+                exit 1
+                ;;
+            esac
+          done
+
+          ls -la dist

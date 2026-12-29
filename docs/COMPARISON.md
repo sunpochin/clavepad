@@ -1,7 +1,7 @@
 <!-- 檔案用途：公平且可查證的競品比較矩陣，說明 ClavePad 的 Salsa 樂理與零後端共筆差異化及誠實限制。所在層：專案文件層。主要關聯：README.md、docs/LAUNCH_COPY.md、src/beat-engine.js、src/share-codec.js、src/audio-cue.js。 -->
 # ClavePad 競品對照與產品定位
 
-> **資料查核基準**：本文件依 `2026-12-29` 公開官方頁面與 ClavePad 目前程式碼（`index.html`、`src/beat-engine.js`、`src/share-codec.js`、`src/audio-cue.js`、`src/songs.js`、`LICENSE`）整理。價格與第三方服務條款可能隨時間調整，對外引用前請再確認官方頁面。
+> **資料查核基準**：本文件依 `2026-12-29` 公開官方頁面與 ClavePad 目前程式碼（`index.html`、`src/app.js`、`src/beat-engine.js`、`src/share-codec.js`、`src/audio-cue.js`、`src/storage.js`、`src/songs.js`、`LICENSE`）整理。價格與第三方服務條款可能隨時間調整，對外引用前請再確認官方頁面。
 
 ## 白話說（小朋友也懂）
 
@@ -88,9 +88,9 @@ ClavePad 定位為**開源、零後端的 Salsa 樂理與教學共筆網頁工�
 ### 5. 三層時間軸共筆（零後端壓縮分享＋非破壞性合併）
 - **白話說**：不用註冊帳號，也不用花錢買伺服器。老師的小抄像貼在中間的保護層（學生不會誤刪），學生有自己的便利貼。按一下「分享」，整份筆記就會壓成一條短短的網址丟回 LINE 群組；別人點開預覽後「疊加」進去，完全不會把自己的筆記覆蓋掉！
 - **技術實作（[`src/share-codec.js`](../src/share-codec.js)）**：
-  - **三層結構（`v: 1`）**：底層節拍錨點、中層老師教學層（預設唯讀，須勾選「編輯老師層」才能改）、上層學生個人層與同學匯入層。標籤支援 `conga`、`clave`、`move`、`break`、`tip`。
-  - **網址壓縮編解碼**：使用瀏覽器原生 `CompressionStream('deflate-raw')`＋Base64URL，輸出 `#m=z1....`（不支援時自動回退純 JSON Base64URL `j1.`），並提示是否低於 `URL_SAFE_CHAR_LIMIT = 3500` 字元以利 LINE 分享；另可匯出／匯入 `.json` 檔備份。
-  - **非破壞性合併與安全白名單**：`mergeDocuments()` 依 `note.id` 保持冪等；若匯入的同學圖層 ID 與本機 `student-local` 撞名，自動重新命名成 `peer-...` 保留雙方內容。`validateDocument()` 拒絕 `__proto__`／`constructor`／`prototype` 原型污染、解壓炸彈與超限資料（上限 `512 KiB`、`200` 錨點、`20` 圖層、每層 `500` 則筆記、單則 `1000` 字元）；前端渲染一律使用 `textContent`。
+  - **三層結構（`v: 1`）**：底層節拍錨點、中層老師教學層（預設唯讀，須切換至「老師」身分並勾選「編輯老師層」才能改）、上層學生個人層與同學匯入層。標籤支援 `conga`、`clave`、`move`、`break`、`tip`。
+  - **網址壓縮編解碼**：使用瀏覽器原生 `CompressionStream('deflate-raw')`＋Base64URL，輸出 `#m=z1....`（不支援時自動回退純 JSON Base64URL `j1.`），並提示是否不超過 `URL_SAFE_CHAR_LIMIT = 3500` 字元以利 LINE 分享；另可匯出／匯入 `.json` 檔備份。
+  - **非破壞性合併與安全白名單**：`mergeDocuments()` 依 `note.id` 保持冪等；若匯入的同學圖層 ID 與本機 `student-local` 撞名，自動重新命名成 `peer-...` 保留雙方內容。`inflateRawBounded()` 限制 `deflate-raw` 解壓上限為 `512 KiB` 以防解壓炸彈；`validateDocument()` 拒絕 `__proto__`／`constructor`／`prototype` 原型污染、循環參考與超限資料（上限 `512 KiB`、`200` 錨點、`20` 圖層、每層 `500` 則筆記），並以 `cleanString()`／`cleanId()` 將字串欄位截斷至上限（例如單則筆記 `text` 最多 `1000` 字元）；前端渲染一律使用 `textContent`。
 
 ### 6. 雙引擎備援（YouTube Error 101／150 → 本機音檔無縫接軌）
 - **白話說**：很多知名 Salsa 歌曲（特別是 VEVO 官方 MV）會鎖住「不准在其他網站播放」。別的純 YouTube 網站遇到就只能兩手一攤；ClavePad 會直接跳出診斷並給你一顆按鈕，讓你選自己合法持有的 MP3／MP4，剛才看的那一份節拍與筆記全部還在！
@@ -106,7 +106,7 @@ ClavePad 定位為**開源、零後端的 Salsa 樂理與教學共筆網頁工�
 
 1. **YouTube 播放速度受原生播放器限制**：YouTube IFrame 僅提供該影片回報的固定倍速檔位；若需要 `0.85×` 等細調或更穩定的 A-B 跳轉，請改選本機音檔模式。
 2. **部分 VEVO／版權歌曲無法嵌入**：部分官方頻道會阻擋外部嵌入並回傳 `Error 150`／`101` 或 `UNPLAYABLE`（例如預載第 4 首測試曲 `OYtHvS7n7ic` 在 VM 檢查時即回傳 `UNPLAYABLE`，實際狀況可能因台灣地區 IP 或版權設定而異）。此時須點擊「前往 YouTube 開啟」或改用自己合法持有的本機音檔。
-3. **無自動 AI 節拍偵測**：目前**沒有**自動音訊分析或 AI 抓拍功能。預載 4 首歌曲的錨點與筆記均明確標註 **`[示範範本]`**，僅供體驗介面與三層結構；實際教學或練習請用 `T`／`4` 鍵依耳朵重標真正的第一拍。
+3. **無自動 AI 節拍偵測**：目前**沒有**自動音訊分析或 AI 抓拍功能。預載 4 首歌曲的示範筆記均明確標註 **`[示範範本]`**（錨點亦僅為介面試玩示範起點），僅供體驗介面與三層結構；實際教學或練習請用 `T`／`4` 鍵依耳朵重標真正的第一拍。
 4. **真機相容性仍在追蹤中**：iPhone Safari 與 LINE 內建瀏覽器（WebView）的實體手機驗收獨立追蹤於 **Issue #2**，本文件未宣告上述真機情境已通過驗收。
 5. **不提供影片下載或雲端託管**：基於版權、隱私與零後端原則，ClavePad 永遠不會下載 YouTube 影片、不代存私人影音，也不提供後端帳號雲端資料庫。超長共筆（超過 `#m=...` 建議的 `3500` 字元或 `512 KiB` 上限）建議改用 `.json` 檔案備份與傳遞。
 6. **沒有移調／頻譜圖／自動升速練習**：若需要離線 pitch-corrected 極慢速、移調、頻譜圖，請搭配 Transcribe!／Anytune；若需要通用 A-B 速度階梯（speed ramp）或循環間隔休息，請搭配 TubeRepeat 等工具。
