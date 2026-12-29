@@ -22,6 +22,7 @@ import { fetchCommunityBeatMap } from './catalog.js';
 import { createAudioCueEngine } from './audio-cue.js';
 import { loadDocument, loadProfile, saveDocument, saveProfile } from './storage.js';
 import { createBlankDocument, findPresetByVid, PRESET_SONGS } from './songs.js';
+import { buildInstantStampNote, decideTagChipAction } from './quick-stamp.js';
 
 const LOCAL_SPEEDS = [0.5, 0.75, 0.85, 1, 1.25];
 const TAG_LABELS = { conga: 'Conga', clave: 'Clave', move: '動作', break: '斷拍', tip: '提醒' };
@@ -70,6 +71,9 @@ const state = {
   lastPaintedStep: -2,
   lastActiveNoteIds: '',
   editingNote: /** @type {{layerId:string, noteId:string}|null} */ (null),
+  lastInstantStamp: /** @type {{layerId:string, noteId:string}|null} */ (null),
+  pulsingNoteId: /** @type {string|null} */ (null),
+  pulseTimerId: 0,
   pendingImportDoc: /** @type {any} */ (null),
   localObjectUrl: /** @type {string|null} */ (null),
   ytPlayer: /** @type {any} */ (null),
@@ -86,6 +90,7 @@ const state = {
 
 const els = {
   status: $('status-message'),
+  undoStampBtn: /** @type {HTMLButtonElement} */ ($('undo-stamp-btn')),
   saveBadge: $('save-badge'),
   roleTeacher: /** @type {HTMLButtonElement} */ ($('role-teacher')),
   roleStudent: /** @type {HTMLButtonElement} */ ($('role-student')),
@@ -184,6 +189,14 @@ const els = {
 
 function say(msg) {
   els.status.textContent = msg;
+  els.undoStampBtn.hidden = true;
+}
+
+function sayWithUndo(msg, label) {
+  els.status.textContent = msg;
+  els.undoStampBtn.textContent = '復原';
+  els.undoStampBtn.setAttribute('aria-label', `復原剛剛新增的${label}`);
+  els.undoStampBtn.hidden = false;
 }
 
 function getCurrentTimeMs() {
@@ -490,6 +503,8 @@ async function loadSongByVid(vid, opts = {}) {
   state.doc = nextDoc;
   state.layerFilter = 'all';
   state.editingNote = null;
+  state.lastInstantStamp = null;
+  state.pulsingNoteId = null;
   state.lastCueKey = '';
   state.lastPaintedStep = -2;
   state.loopEnabled = false;
@@ -736,7 +751,8 @@ function renderNotesList(activeTimeMs = getCurrentTimeMs()) {
   const cards = items.map(({ layer, note }) => {
     const li = document.createElement('li');
     const isHit = activeTimeMs >= note.startMs && activeTimeMs <= (note.endMs ?? note.startMs + 2500);
-    li.className = `note-card${isHit ? ' is-active' : ''}`;
+    const isJustStamped = note.id === state.pulsingNoteId;
+    li.className = `note-card${isHit ? ' is-active' : ''}${isJustStamped ? ' is-just-stamped' : ''}`;
     li.dataset.noteId = note.id;
 
     const head = document.createElement('div');
@@ -810,6 +826,9 @@ function renderNotesList(activeTimeMs = getCurrentTimeMs()) {
       delBtn.textContent = '刪除';
       delBtn.addEventListener('click', () => {
         layer.notes = layer.notes.filter((n) => n.id !== note.id);
+        if (state.lastInstantStamp?.noteId === note.id) {
+          state.lastInstantStamp = null;
+        }
         renderLayerFilterOptions();
         renderNotesList();
         void persistCurrentDoc();
@@ -1368,7 +1387,101 @@ function bindEvents() {
     void persistCurrentDoc();
   });
 
-  // 新增／編輯筆記
+  // 新增／編輯筆記與一鍵即點即標
+  /** 取得目前可寫入圖層（預設學生層；僅在老師明確勾選解鎖時寫入老師層） */
+  const getOrCreateWritableLayer = () => {
+    const writeTeacher = state.profile.role === 'teacher' && state.unlockTeacher;
+    const targetId = writeTeacher ? 'teacher-default' : 'student-local';
+    let targetLayer = state.doc.layers.find((l) => l.id === targetId);
+    if (!targetLayer) {
+      targetLayer = {
+        id: targetId,
+        role: writeTeacher ? 'teacher' : 'student',
+        author: writeTeacher ? (state.profile.author || '老師') : (state.profile.author || '我'),
+        notes: [],
+      };
+      state.doc.layers.push(targetLayer);
+    } else if (!writeTeacher) {
+      targetLayer.author = state.profile.author || '我';
+    }
+    return targetLayer;
+  };
+
+  const triggerStampPulse = (noteId) => {
+    if (state.pulseTimerId) {
+      clearTimeout(state.pulseTimerId);
+      state.pulseTimerId = 0;
+    }
+    state.pulsingNoteId = noteId;
+    const card = [...els.notesList.querySelectorAll('.note-card')].find(
+      (node) => node.getAttribute('data-note-id') === noteId,
+    );
+    if (card) {
+      card.classList.add('is-just-stamped');
+      if (typeof card.scrollIntoView === 'function') {
+        card.scrollIntoView({ block: 'nearest' });
+      }
+    }
+    state.pulseTimerId = window.setTimeout(() => {
+      state.pulsingNoteId = null;
+      state.pulseTimerId = 0;
+      for (const node of els.notesList.querySelectorAll('.note-card.is-just-stamped')) {
+        node.classList.remove('is-just-stamped');
+      }
+    }, 900);
+  };
+
+  const stampInstantNote = (tag) => {
+    if (!state.doc) return;
+    const startMs = getCurrentTimeMs();
+    const newNote = buildInstantStampNote({ tag, startMs });
+    const targetLayer = getOrCreateWritableLayer();
+    targetLayer.notes.push(newNote);
+    targetLayer.notes.sort((a, b) => a.startMs - b.startMs);
+
+    state.selectedTag = newNote.tag;
+    state.lastInstantStamp = { layerId: targetLayer.id, noteId: newNote.id };
+    renderTagPicker();
+    renderLayerFilterOptions();
+    renderNotesList(startMs);
+    triggerStampPulse(newNote.id);
+    void persistCurrentDoc();
+
+    const layerHint = targetLayer.role === 'teacher' ? '老師層' : '我的筆記';
+    sayWithUndo(`已秒標「${newNote.text}」於 ${formatTimeMs(startMs)}（${layerHint}）。`, newNote.text);
+  };
+
+  const undoLastInstantStamp = () => {
+    const last = state.lastInstantStamp;
+    state.lastInstantStamp = null;
+    if (!last || !state.doc) {
+      say('目前沒有可復原的秒標。');
+      return;
+    }
+    const layer = state.doc.layers.find((l) => l.id === last.layerId);
+    const beforeCount = layer ? layer.notes.length : 0;
+    if (layer) {
+      layer.notes = layer.notes.filter((n) => n.id !== last.noteId);
+    }
+    if (state.editingNote && state.editingNote.layerId === last.layerId && state.editingNote.noteId === last.noteId) {
+      state.editingNote = null;
+      els.noteSubmitBtn.textContent = '加入筆記';
+    }
+    if (state.pulsingNoteId === last.noteId) {
+      state.pulsingNoteId = null;
+    }
+    renderLayerFilterOptions();
+    renderNotesList();
+    if (layer && layer.notes.length < beforeCount) {
+      void persistCurrentDoc();
+      say('已復原剛剛的秒標。');
+    } else {
+      say('找不到該筆秒標（可能已被刪除）。');
+    }
+  };
+
+  els.undoStampBtn.addEventListener('click', undoLastInstantStamp);
+
   els.grabTimeBtn.addEventListener('click', () => {
     els.noteStartInput.value = formatTimeMs(getCurrentTimeMs());
     els.noteTextInput.focus();
@@ -1384,10 +1497,25 @@ function bindEvents() {
   });
   for (const chip of els.noteTagPicker.querySelectorAll('.tag-chip')) {
     chip.addEventListener('click', () => {
-      state.selectedTag = chip.getAttribute('data-tag') || 'tip';
+      const tag = chip.getAttribute('data-tag') || 'tip';
+      const action = decideTagChipAction({
+        isEditing: Boolean(state.editingNote),
+        draftText: els.noteTextInput.value,
+      });
+      if (action === 'stamp') {
+        stampInstantNote(tag);
+        return;
+      }
+      state.selectedTag = tag;
       renderTagPicker();
     });
   }
+  els.noteTextInput.addEventListener('keydown', (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter' && !ev.isComposing) {
+      ev.preventDefault();
+      els.noteForm.requestSubmit();
+    }
+  });
   els.noteForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
     const startMs = els.noteStartInput.value.trim()
@@ -1429,20 +1557,7 @@ function bindEvents() {
       els.noteSubmitBtn.textContent = '加入筆記';
       say('已更新筆記。');
     } else {
-      const writeTeacher = state.profile.role === 'teacher' && state.unlockTeacher;
-      const targetId = writeTeacher ? 'teacher-default' : 'student-local';
-      let targetLayer = state.doc.layers.find((l) => l.id === targetId);
-      if (!targetLayer) {
-        targetLayer = {
-          id: targetId,
-          role: writeTeacher ? 'teacher' : 'student',
-          author: writeTeacher ? (state.profile.author || '老師') : (state.profile.author || '我'),
-          notes: [],
-        };
-        state.doc.layers.push(targetLayer);
-      } else if (!writeTeacher) {
-        targetLayer.author = state.profile.author || '我';
-      }
+      const targetLayer = getOrCreateWritableLayer();
       const newNote = {
         id: `n-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         startMs,
@@ -1572,6 +1687,7 @@ function bindEvents() {
 
   // 全域快捷鍵（輸入框內停用）
   document.addEventListener('keydown', (ev) => {
+    if (ev.isComposing) return;
     const target = /** @type {HTMLElement | null} */ (ev.target);
     if (
       target &&
@@ -1596,6 +1712,9 @@ function bindEvents() {
     } else if (key === 'n' && !ev.repeat) {
       ev.preventDefault();
       els.grabTimeBtn.click();
+    } else if (key === 'c' && !ev.repeat) {
+      ev.preventDefault();
+      stampInstantNote('conga');
     } else if (key === 't' && !ev.repeat) {
       tapDownbeat();
     } else if (key === '4' && !ev.repeat) {
