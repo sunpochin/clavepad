@@ -1557,7 +1557,8 @@ async function init() {
 
   // 檢查網址是否帶有 #m=... 分享共筆連結
   const rawHash = window.location.hash;
-  if (rawHash && rawHash.includes('m=')) {
+  const hasShareHash = Boolean(rawHash && rawHash.includes('m='));
+  if (hasShareHash) {
     try {
       const incoming = await decodeSharePayload(rawHash);
       await loadSongByVid(incoming.vid, { title: incoming.title });
@@ -1568,6 +1569,14 @@ async function init() {
       return;
     } catch (err) {
       say(`網址分享內容無法讀取：${err instanceof Error ? err.message : '格式無效'}`);
+    }
+  } else {
+    // 週課表講義若未內嵌 #m= token，會以 ?vid=<ytId> 直接指定要練習的歌曲
+    const vidParam = new URLSearchParams(window.location.search).get('vid');
+    const parsedVid = vidParam ? parseYouTubeId(vidParam) : null;
+    if (parsedVid) {
+      await loadSongByVid(parsedVid);
+      return;
     }
   }
 
