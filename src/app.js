@@ -1,4 +1,4 @@
-/* 檔案用途：ClavePad 主互動控制器（YouTube／本機雙引擎播放、平滑時鐘、減法視覺、盲聽遮罩、打拍器與三層共筆）。所在層：Web 控制器。主要關聯：beat-engine.js、share-codec.js、audio-cue.js、storage.js、songs.js。 */
+/* 檔案用途：ClavePad 主互動控制器（YouTube／本機雙引擎播放、平滑時鐘、減法視覺、盲聽遮罩、打拍器與三層共筆）。所在層：Web 控制器。主要關聯：beat-engine.js、share-codec.js、catalog.js、audio-cue.js、storage.js、songs.js。 */
 
 import {
   clampBpm,
@@ -18,6 +18,7 @@ import {
   URL_SAFE_CHAR_LIMIT,
   validateDocument,
 } from './share-codec.js';
+import { fetchCommunityBeatMap } from './catalog.js';
 import { createAudioCueEngine } from './audio-cue.js';
 import { loadDocument, loadProfile, saveDocument, saveProfile } from './storage.js';
 import { createBlankDocument, findPresetByVid, PRESET_SONGS } from './songs.js';
@@ -79,6 +80,9 @@ const state = {
   ytRetriedStandardHost: false,
   rafId: 0,
   lastLoopJumpAt: 0,
+  catalogAbortController: /** @type {AbortController|null} */ (null),
+  catalogSuggestion: /** @type {any} */ (null),
+  dismissedCatalogVids: new Set(),
 };
 
 const els = {
@@ -100,6 +104,10 @@ const els = {
   errorDetail: $('player-error-detail'),
   errorYtLink: /** @type {HTMLAnchorElement} */ ($('player-error-yt-link')),
   errorLocalBtn: /** @type {HTMLButtonElement} */ ($('player-error-local-btn')),
+  catalogBanner: $('catalog-banner'),
+  catalogBannerText: $('catalog-banner-text'),
+  catalogLoadBtn: /** @type {HTMLButtonElement} */ ($('catalog-load-btn')),
+  catalogDismissBtn: /** @type {HTMLButtonElement} */ ($('catalog-dismiss-btn')),
   ytMount: $('yt-player-mount'),
   localPlayer: /** @type {HTMLVideoElement} */ ($('local-media-player')),
   playPauseBtn: /** @type {HTMLButtonElement} */ ($('play-pause-btn')),
@@ -425,12 +433,50 @@ function mountLocalMedia(file) {
   say(`已切換至本機音檔「${file.name}」，可自由使用 0.85× 與無縫 A-B 循環。`);
 }
 
+/* ---------------- 社群 CC0 節拍底圖提示 ---------------- */
+
+function hideCatalogBanner() {
+  state.catalogSuggestion = null;
+  els.catalogBanner.hidden = true;
+  els.catalogBannerText.textContent = '';
+}
+
+function showCatalogBanner(doc) {
+  state.catalogSuggestion = doc;
+  els.catalogBannerText.textContent = `找到社群 CC0 節拍底圖（${doc.anchors.length} 個錨點），要載入嗎？`;
+  els.catalogBanner.hidden = false;
+}
+
+async function probeCommunityCatalog(vid, controller) {
+  const catalogDoc = await fetchCommunityBeatMap(vid, { signal: controller.signal });
+  // 同時比對 active controller 參照與 vid，確保舊 fetch 即使忽略 AbortSignal 也無法污染新歌曲的提示列
+  if (
+    controller.signal.aborted ||
+    state.catalogAbortController !== controller ||
+    state.doc?.vid !== vid ||
+    !catalogDoc ||
+    catalogDoc.vid !== vid ||
+    state.dismissedCatalogVids.has(vid) ||
+    els.shareDialog.open
+  ) {
+    return;
+  }
+  showCatalogBanner(catalogDoc);
+}
+
 /* ---------------- 歌曲載入與預載切換 ---------------- */
 
 async function loadSongByVid(vid, opts = {}) {
+  // 在 await loadDocument 之前先取消舊請求與舊提示，同時防止 IndexedDB 與 fetch 兩種切歌競態
+  state.catalogAbortController?.abort();
+  const catalogController = new AbortController();
+  state.catalogAbortController = catalogController;
+  hideCatalogBanner();
+
   const preset = findPresetByVid(vid);
   const videoKey = `yt:${vid}`;
   const stored = await loadDocument(videoKey);
+  if (state.catalogAbortController !== catalogController || catalogController.signal.aborted) return;
 
   let nextDoc;
   if (stored) {
@@ -465,6 +511,10 @@ async function loadSongByVid(vid, opts = {}) {
   renderAllUi();
   void mountYouTubeVideo(vid);
   say(`已載入「${nextDoc.title}」。`);
+
+  if (!opts.skipCatalogPrompt && !state.dismissedCatalogVids.has(vid) && !els.shareDialog.open) {
+    void probeCommunityCatalog(vid, catalogController);
+  }
 }
 
 /* ---------------- 渲染函數（全部使用 textContent，杜絕 XSS） ---------------- */
@@ -1155,6 +1205,19 @@ function bindEvents() {
   });
   els.errorLocalBtn.addEventListener('click', () => els.localMediaInput.click());
 
+  // 社群 CC0 節拍底圖提示列：一律透過預覽視窗進行非破壞性合併，絕不覆蓋本機筆記
+  els.catalogLoadBtn.addEventListener('click', () => {
+    if (!state.catalogSuggestion || state.catalogSuggestion.vid !== state.doc?.vid) return;
+    els.importUrlInput.value = '';
+    showImportPreview(state.catalogSuggestion);
+    openShareDialog('import');
+  });
+  els.catalogDismissBtn.addEventListener('click', () => {
+    if (state.doc?.vid) state.dismissedCatalogVids.add(state.doc.vid);
+    hideCatalogBanner();
+    say('已略過此曲的社群節拍底圖提示（本機筆記不受影響）。');
+  });
+
   els.localPlayer.addEventListener('play', () => {
     if (state.mode !== 'local') return;
     stopPatternPreview();
@@ -1510,8 +1573,10 @@ function bindEvents() {
     if (!state.pendingImportDoc) return;
     const inc = state.pendingImportDoc;
     // 若匯入歌曲與目前歌曲不同，先載入目標歌曲再合併，避免混在一起
-    if (inc.vid !== state.doc.vid) {
-      await loadSongByVid(inc.vid, { title: inc.title });
+    if (inc.vid !== state.doc?.vid) {
+      await loadSongByVid(inc.vid, { title: inc.title, skipCatalogPrompt: true });
+      // 若切換期間又被其他載入中止，絕不把舊匯入文件併入別首歌
+      if (state.doc?.vid !== inc.vid) return;
     }
     const { document: merged, summary } = mergeDocuments(state.doc, inc, {
       importBeatMap: els.mergeIncBeatmap.checked,
@@ -1520,6 +1585,10 @@ function bindEvents() {
     });
     state.doc = merged;
     state.pendingImportDoc = null;
+    if (state.catalogSuggestion?.vid === inc.vid) {
+      state.dismissedCatalogVids.add(inc.vid);
+      hideCatalogBanner();
+    }
     els.importPreviewBox.hidden = true;
     els.importUrlInput.value = '';
     renderAllUi();
@@ -1572,6 +1641,7 @@ function bindEvents() {
   });
   window.addEventListener('pagehide', () => {
     cueEngine.suspend();
+    state.catalogAbortController?.abort();
     if (state.localObjectUrl) URL.revokeObjectURL(state.localObjectUrl);
   });
 }
@@ -1584,10 +1654,11 @@ async function init() {
 
   // 檢查網址是否帶有 #m=... 分享共筆連結
   const rawHash = window.location.hash;
-  if (rawHash && rawHash.includes('m=')) {
+  const hasShareHash = Boolean(rawHash && rawHash.includes('m='));
+  if (hasShareHash) {
     try {
       const incoming = await decodeSharePayload(rawHash);
-      await loadSongByVid(incoming.vid, { title: incoming.title });
+      await loadSongByVid(incoming.vid, { title: incoming.title, skipCatalogPrompt: true });
       els.importUrlInput.value = window.location.href;
       showImportPreview(incoming);
       openShareDialog('import');
@@ -1595,6 +1666,14 @@ async function init() {
       return;
     } catch (err) {
       say(`網址分享內容無法讀取：${err instanceof Error ? err.message : '格式無效'}`);
+    }
+  } else {
+    // 週課表講義若未內嵌 #m= token，會以 ?vid=<ytId> 直接指定要練習的歌曲
+    const vidParam = new URLSearchParams(window.location.search).get('vid');
+    const parsedVid = vidParam ? parseYouTubeId(vidParam) : null;
+    if (parsedVid) {
+      await loadSongByVid(parsedVid);
+      return;
     }
   }
 

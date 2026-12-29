@@ -38,7 +38,7 @@ describe('SITE_CONFIG 與 getSafeSponsorUrl', () => {
 });
 
 describe('法律合規頁面與主頁連結', () => {
-  test('privacy.html 包含 YouTube API Services、Google 隱私權政策連結與本機儲存清單', async () => {
+  test('privacy.html 包含 YouTube API Services、啟動自動載入預設示範曲揭露、Google 隱私權政策連結與本機儲存清單', async () => {
     const html = await readFile(path.join(ROOT, 'privacy.html'), 'utf8');
     expect(html).toContain('YouTube API Services');
     expect(html).toContain('https://policies.google.com/privacy');
@@ -46,6 +46,13 @@ describe('法律合規頁面與主頁連結', () => {
     expect(html).toContain('documents');
     expect(html).toContain('clavepad-doc:');
     expect(html).toContain('clavepad-profile-v1');
+    expect(html).toContain('PRESET_SONGS[0]');
+    expect(html).toContain('https://www.youtube.com/iframe_api');
+    expect(html).toContain('automatically loads the default preloaded YouTube demo video');
+    expect(html).toContain('before user interaction');
+    expect(html).not.toContain('only when the user explicitly loads a YouTube player');
+    expect(html).not.toContain('唯一會與外部平台建立連線的時機，是你主動在主工具頁面載入 YouTube 嵌入播放器');
+    expect(html).not.toContain('External requests only occur when loading YouTube embeds');
     expect(html).not.toMatch(/<script\b/i);
   });
 
@@ -76,10 +83,12 @@ describe('法律合規頁面與主頁連結', () => {
     }
   });
 
-  test('scripts/build.ts 打包 privacy.html 與 terms.html 並維持嚴格 CSP', async () => {
+  test('scripts/build.ts 打包 privacy.html、terms.html、handout.html 與 catalog/ 並維持嚴格 CSP', async () => {
     const buildScript = await readFile(path.join(ROOT, 'scripts/build.ts'), 'utf8');
     expect(buildScript).toContain("'privacy.html'");
     expect(buildScript).toContain("'terms.html'");
+    expect(buildScript).toContain("'handout.html'");
+    expect(buildScript).toContain("'catalog'");
     expect(buildScript).toContain("script-src 'self' https://www.youtube.com https://s.ytimg.com");
   });
 });

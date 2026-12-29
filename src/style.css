@@ -553,6 +553,31 @@
     gap: var(--space-2);
   }
 
+  .catalog-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    background: var(--accent-clave-soft);
+    border: 1px solid rgba(14, 111, 108, 0.35);
+    border-radius: var(--radius-md);
+    color: var(--ink-primary);
+    font-size: 0.86rem;
+  }
+
+  .catalog-banner-text {
+    flex: 1 1 220px;
+    font-weight: 600;
+  }
+
+  .catalog-banner-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
   .media-stage {
     position: relative;
     width: 100%;

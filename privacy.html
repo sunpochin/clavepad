@@ -48,18 +48,18 @@
         <h2 id="eli5-privacy">白話說（小朋友也懂）</h2>
         <p>
           你在 ClavePad 寫的每一則舞步筆記、打的拍子、選的電腦音檔，都只留在你自己這台電腦或手機的瀏覽器裡，<strong>ClavePad 沒有帳號、沒有廣告、也不會偷偷把筆記傳回我們的伺服器</strong>。
-          只有在播 YouTube 影片時，你的瀏覽器會直接連到 YouTube（Google）；另外，如果你按下「產生分享連結」丟給朋友，<strong>拿到那條連結的人就能看到你勾選放進連結裡的筆記</strong>，所以別把私密內容包進去分享喔！
+          不過要注意：<strong>只要打開 ClavePad 主頁面，程式就會在啟動時自動載入預設的預載 YouTube 示範曲（除非離線或被擋住）</strong>，所以還沒點任何按鈕前，瀏覽器就會先向 YouTube（Google）發送連線；之後改選你電腦裡的本機 MP3／MP4 音檔時，音訊與影片就只留在裝置內播放。另外，如果你按下「產生分享連結」丟給朋友，<strong>拿到那條連結的人就能看到你勾選放進連結裡的筆記</strong>，所以別把私密內容包進去分享喔！
         </p>
         <p class="legal-en" lang="en">
-          <strong>In plain English:</strong> ClavePad has no backend database, no accounts, and no ads. Your notes and local media files stay inside your browser. When playing YouTube videos, your browser connects directly to YouTube (Google). Shared <code>#m=...</code> links carry the layers you choose inside the URL itself, so only share what you want recipients to read.
+          <strong>In plain English:</strong> ClavePad has no backend database, no accounts, and no ads. Your notes and local media files stay inside your browser. However, <strong>opening ClavePad automatically loads the default preloaded YouTube demo video on startup</strong>, connecting to YouTube (Google) before user interaction (unless offline or blocked); switching to local MP3/MP4 files keeps playback audio/video on-device thereafter. Shared <code>#m=...</code> links carry the layers you choose inside the URL itself, so only share what you want recipients to read.
         </p>
       </section>
 
       <section class="legal-section" aria-labelledby="sec-yt-api">
         <h2 id="sec-yt-api">1. YouTube API Services 告知與 Google 隱私權政策</h2>
         <p>
-          <strong>ClavePad 使用 YouTube API Services（YouTube IFrame Player API 與嵌入播放器）</strong>來在網頁內播放使用者指定的公開 YouTube 影片。
-          載入或播放 YouTube 影片時，你的瀏覽器會直接向 YouTube（<code>https://www.youtube.com/iframe_api</code>、<code>https://www.youtube-nocookie.com</code>，或在特定環境觸發 Error 153 時改試 <code>https://www.youtube.com</code>）發送連線。
+          <strong>ClavePad 使用 YouTube API Services（YouTube IFrame Player API 與嵌入播放器）</strong>來在網頁內播放預設示範曲或使用者指定的公開 YouTube 影片。
+          <strong>開啟 ClavePad 主頁面時，系統在啟動階段即會自動載入預設的預載 YouTube 示範曲（<code>PRESET_SONGS[0]</code>，或網址指定的影片）</strong>，在使用者互動前瀏覽器就會直接向 YouTube（<code>https://www.youtube.com/iframe_api</code>、<code>https://www.youtube-nocookie.com</code>，或在特定環境觸發 Error 153 時改試 <code>https://www.youtube.com</code>）發送連線（除非處於離線或遭瀏覽器／網路封鎖）。之後若透過「改用本機音檔」切換至本機 MP3／MP4 媒體，音訊與影片播放則維持在裝置端進行。
         </p>
         <p>
           ClavePad 不會要求登入 Google 帳號，也不會透過 OAuth 讀取你的 YouTube 帳號資訊、訂閱清單或觀看紀錄。不過，YouTube 嵌入播放器本身可能依 Google 政策收集裝置資訊、IP 位址或使用 Cookie／本機儲存。詳情請參閱：
@@ -73,7 +73,7 @@
           </li>
         </ul>
         <p class="legal-en" lang="en">
-          <strong>English Summary:</strong> ClavePad uses <strong>YouTube API Services</strong> (YouTube IFrame Player API / embedded player) to play user-selected videos directly from YouTube (preferring <code>youtube-nocookie.com</code>, falling back to <code>youtube.com</code> only on Error 153). ClavePad does not use OAuth or access your Google account data. Embedded playback is governed by the <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google Privacy Policy</a>.
+          <strong>English Summary:</strong> ClavePad uses <strong>YouTube API Services</strong> (YouTube IFrame Player API / embedded player). Opening ClavePad automatically loads the default preloaded YouTube demo video (<code>PRESET_SONGS[0]</code>, or a linked video) on startup, connecting to <code>https://www.youtube.com/iframe_api</code> and <code>youtube-nocookie.com</code> (falling back to <code>youtube.com</code> only on Error 153) before user interaction (unless offline or blocked); switching to local MP3/MP4 files keeps playback audio/video on-device thereafter. ClavePad does not use OAuth or access your Google account data. Embedded playback is governed by the <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google Privacy Policy</a>.
         </p>
       </section>
 
@@ -119,10 +119,10 @@
       <section class="legal-section" aria-labelledby="sec-no-tracking">
         <h2 id="sec-no-tracking">5. 無帳號、無廣告、無分析追蹤</h2>
         <p>
-          ClavePad 本身不設會員帳號、不接入任何廣告聯播網、不進行再行銷，也不植入 ClavePad 的分析或追蹤 Cookie（本隱私權頁面與使用條款頁面亦不載入任何外部腳本）。唯一會與外部平台建立連線的時機，是你主動在主工具頁面載入 YouTube 嵌入播放器，或主動點擊外部連結（如 GitHub、Google 政策或選用贊助頁面）。
+          ClavePad 本身不設會員帳號、不接入任何廣告聯播網、不進行再行銷，也不植入 ClavePad 的分析或追蹤 Cookie（本隱私權頁面與使用條款頁面亦不載入任何外部腳本）。會與外部平台建立連線的情況，包括開啟主工具頁面時於啟動階段自動載入預設的預載 YouTube 示範曲（<code>PRESET_SONGS[0]</code>）或載入其他 YouTube 影片，在使用者互動前即向 <code>https://www.youtube.com/iframe_api</code> 與 <code>youtube-nocookie.com</code>／<code>youtube.com</code> 發送連線（除非離線或遭封鎖；之後切換本機 MP3／MP4 音檔則維持在裝置端播放），以及你主動點擊外部連結（如 GitHub、Google 政策或選用贊助頁面）。
         </p>
         <p class="legal-en" lang="en">
-          <strong>English Summary:</strong> ClavePad operates without user accounts, ad networks, remarketing tags, or analytics cookies. External requests only occur when loading YouTube embeds in the app or clicking external links. (This page loads zero external scripts.)
+          <strong>English Summary:</strong> ClavePad operates without user accounts, ad networks, remarketing tags, or analytics cookies. External requests occur automatically on main app startup when loading the default preloaded YouTube demo video (<code>PRESET_SONGS[0]</code>) via <code>https://www.youtube.com/iframe_api</code> and <code>youtube-nocookie.com</code> / <code>youtube.com</code> before user interaction (unless offline or blocked)—switching to local MP3/MP4 files keeps playback audio/video on-device thereafter—or when loading another YouTube video or clicking external links. (This page loads zero external scripts.)
         </p>
       </section>
 

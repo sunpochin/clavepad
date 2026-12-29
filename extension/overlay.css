@@ -1,0 +1,645 @@
+/* 檔案用途：ClavePad Chrome MV3 浮動面板的 Shadow DOM 樣式（與主站一致的暖色打擊樂工作室配色，完全隔離 YouTube CSS）。所在層：外掛樣式層。主要關聯：extension/content.js、src/style.css。 */
+
+:host {
+  all: initial;
+  position: fixed;
+  z-index: 2147483000;
+  bottom: 18px;
+  right: 18px;
+  display: block;
+  box-sizing: border-box;
+
+  /* 私有主題變數：放在 Shadow DOM 內避免被 YouTube 深色主題蓋掉 */
+  --cp-bg: #f6f1e7;
+  --cp-surface: #fffdf8;
+  --cp-subtle: #efe7d8;
+  --cp-ink: #1e1814;
+  --cp-ink-2: #584c42;
+  --cp-ink-muted: #6e6156;
+  --cp-line: #dfd4c2;
+  --cp-line-strong: #c9baa4;
+
+  --cp-downbeat: #c84326;
+  --cp-downbeat-soft: #fae7e2;
+  --cp-conga: #a85e0a;
+  --cp-conga-soft: #faeedc;
+  --cp-clave: #0e6f6c;
+  --cp-clave-soft: #e0f1ef;
+  --cp-student: #2f4f6f;
+  --cp-student-soft: #e5edf4;
+  --cp-danger-bg: #fceae6;
+  --cp-danger-ink: #7d2412;
+  --cp-ok-bg: #e3f2ed;
+  --cp-ok-ink: #115847;
+
+  --cp-font-sans: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, -apple-system, sans-serif;
+  --cp-font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+
+  font-family: var(--cp-font-sans);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--cp-ink);
+  color-scheme: light;
+}
+
+:host([data-dock="bottom-left"]) {
+  right: auto;
+  left: 18px;
+  bottom: 18px;
+}
+
+:host([data-dock="top-right"]) {
+  bottom: auto;
+  top: 72px;
+  right: 18px;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+/* 原生表單控制項不自動繼承字體，必須顯式繼承以免變回系統預設字型 */
+button, input, textarea, select {
+  font: inherit;
+  color: inherit;
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 3px solid var(--cp-downbeat);
+  outline-offset: 2px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* 收合狀態：縮成角落的小徽章，不遮擋影片也不空跑 rAF */
+.cp-badge-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--cp-line-strong);
+  background: var(--cp-surface);
+  color: var(--cp-ink);
+  box-shadow: 0 8px 24px -10px rgba(30, 24, 20, 0.45);
+  cursor: pointer;
+  font-weight: 800;
+  font-size: 12.5px;
+  letter-spacing: -0.01em;
+}
+
+.cp-badge-toggle:hover {
+  background: var(--cp-subtle);
+}
+
+.cp-panel {
+  width: min(650px, calc(100vw - 24px));
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px 11px;
+  border-radius: 16px;
+  border: 1px solid var(--cp-line-strong);
+  background: rgba(255, 253, 248, 0.96);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 18px 40px -14px rgba(20, 15, 11, 0.48), 0 2px 6px rgba(20, 15, 11, 0.14);
+  container-type: inline-size;
+  container-name: cp-panel;
+}
+
+.cp-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cp-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.cp-brand-name {
+  font-weight: 800;
+  font-size: 13.5px;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.cp-clave-pill {
+  font-family: var(--cp-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--cp-clave-soft);
+  color: var(--cp-clave);
+  white-space: nowrap;
+}
+
+.cp-meta-time {
+  font-family: var(--cp-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--cp-ink-2);
+  white-space: nowrap;
+}
+
+.cp-topbar-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.cp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--cp-line-strong);
+  background: var(--cp-surface);
+  color: var(--cp-ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.cp-btn:hover {
+  background: var(--cp-subtle);
+}
+
+.cp-btn-ghost {
+  background: transparent;
+  border-color: var(--cp-line);
+  color: var(--cp-ink-2);
+}
+
+.cp-btn-primary {
+  background: var(--cp-downbeat);
+  border-color: var(--cp-downbeat);
+  color: #fffdf8;
+}
+
+.cp-btn-primary:hover {
+  background: #ad371e;
+}
+
+.cp-btn-accent {
+  background: var(--cp-clave);
+  border-color: var(--cp-clave);
+  color: #fffdf8;
+}
+
+.cp-btn-accent:hover {
+  background: #0b5a57;
+}
+
+.cp-btn[aria-pressed="true"] {
+  background: var(--cp-ink);
+  border-color: var(--cp-ink);
+  color: #fffdf8;
+}
+
+.cp-btn-blind[aria-pressed="true"] {
+  background: var(--cp-student);
+  border-color: var(--cp-student);
+  color: #fffdf8;
+}
+
+.cp-btn-loop[aria-pressed="true"] {
+  background: var(--cp-clave);
+  border-color: var(--cp-clave);
+  color: #fffdf8;
+}
+
+.cp-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+
+.cp-filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.cp-chip {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--cp-line-strong);
+  background: var(--cp-bg);
+  color: var(--cp-ink-2);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cp-chip[aria-pressed="true"] {
+  background: var(--cp-clave);
+  border-color: var(--cp-clave);
+  color: #fffdf8;
+}
+
+.cp-chip[data-filter="1-5"][aria-pressed="true"] {
+  background: var(--cp-downbeat);
+  border-color: var(--cp-downbeat);
+}
+
+.cp-chip[data-filter="conga"][aria-pressed="true"] {
+  background: var(--cp-conga);
+  border-color: var(--cp-conga);
+}
+
+/* 16 格半拍舞台 + 毛玻璃盲聽遮罩 */
+.cp-stage {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--cp-line);
+  background: var(--cp-bg);
+  overflow: hidden;
+}
+
+.cp-stage-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cp-count-box {
+  min-width: 40px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  border: 2px solid var(--cp-line-strong);
+  background: var(--cp-surface);
+  font-family: var(--cp-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 15px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.cp-count-box.accent-downbeat {
+  background: var(--cp-downbeat);
+  border-color: var(--cp-downbeat);
+  color: #fffdf8;
+}
+
+.cp-count-box.accent-open {
+  background: var(--cp-conga);
+  border-color: var(--cp-conga);
+  color: #fffdf8;
+}
+
+.cp-count-box.accent-slap {
+  background: var(--cp-conga-soft);
+  border-color: var(--cp-conga);
+  color: var(--cp-conga);
+}
+
+.cp-count-box.accent-clave {
+  background: var(--cp-clave);
+  border-color: var(--cp-clave);
+  color: #fffdf8;
+}
+
+.cp-stage-meta {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.cp-legend {
+  font-size: 11px;
+  color: var(--cp-ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cp-substatus {
+  font-size: 10.5px;
+  color: var(--cp-ink-muted);
+}
+
+.cp-substatus.is-warn {
+  color: var(--cp-danger-ink);
+  font-weight: 700;
+}
+
+.cp-beat-grid {
+  display: grid;
+  grid-template-columns: repeat(16, minmax(0, 1fr));
+  gap: 3px;
+}
+
+@container cp-panel (max-width: 520px) {
+  .cp-beat-grid {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}
+
+.cp-cell {
+  display: grid;
+  justify-items: center;
+  align-content: space-between;
+  gap: 2px;
+  padding: 5px 1px;
+  min-height: 44px;
+  border-radius: 6px;
+  border: 1px solid var(--cp-line);
+  background: var(--cp-surface);
+  color: var(--cp-ink-muted);
+  user-select: none;
+  transition: transform 70ms ease, background-color 70ms ease, border-color 70ms ease, opacity 100ms ease;
+}
+
+.cp-cell.is-half {
+  background: #f2ece0;
+}
+
+.cp-cell.is-dim {
+  opacity: 0.4;
+}
+
+.cp-cell.is-unused {
+  opacity: 0.2;
+}
+
+.cp-cell-label {
+  font-family: var(--cp-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.cp-cell-symbol {
+  font-size: 12px;
+  line-height: 1;
+  min-height: 12px;
+}
+
+.cp-cell.primary-downbeat {
+  border-color: var(--cp-downbeat);
+  background: var(--cp-downbeat-soft);
+  color: var(--cp-downbeat);
+}
+
+.cp-cell.primary-open {
+  border-color: var(--cp-conga);
+  background: var(--cp-conga-soft);
+  color: var(--cp-conga);
+}
+
+.cp-cell.primary-slap {
+  border-color: rgba(168, 94, 10, 0.55);
+  background: #fbf4ea;
+  color: var(--cp-conga);
+}
+
+.cp-cell.primary-clave {
+  border-color: var(--cp-clave);
+  background: var(--cp-clave-soft);
+  color: var(--cp-clave);
+}
+
+.cp-cell.is-current {
+  opacity: 1 !important;
+  transform: translateY(-2px);
+  box-shadow: 0 0 0 2px var(--cp-ink);
+}
+
+.cp-cell.is-current.primary-downbeat {
+  background: var(--cp-downbeat);
+  color: #fffdf8;
+}
+
+.cp-cell.is-current.primary-open {
+  background: var(--cp-conga);
+  color: #fffdf8;
+}
+
+.cp-cell.is-current.primary-clave {
+  background: var(--cp-clave);
+  color: #fffdf8;
+}
+
+.cp-blind-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  place-content: center;
+  gap: 2px;
+  text-align: center;
+  padding: 10px;
+  border: 0;
+  cursor: pointer;
+  background: rgba(246, 241, 231, 0.78);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  color: var(--cp-ink);
+  transition: opacity 140ms ease, backdrop-filter 140ms ease;
+  touch-action: none;
+}
+
+.cp-blind-veil.is-peeking {
+  opacity: 0.06;
+  backdrop-filter: blur(0px);
+  -webkit-backdrop-filter: blur(0px);
+}
+
+.cp-blind-title {
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.cp-blind-sub {
+  font-size: 11px;
+  color: var(--cp-ink-2);
+}
+
+/* 快捷操作列：打拍 T/4 + A-B 循環 */
+.cp-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cp-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.cp-loop-readout {
+  font-family: var(--cp-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--cp-ink-2);
+  padding-inline: 3px;
+}
+
+.cp-note-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--cp-line);
+  background: var(--cp-surface);
+  font-size: 11.5px;
+  color: var(--cp-ink);
+}
+
+.cp-note-role {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.cp-note-role.is-teacher {
+  background: var(--cp-downbeat-soft);
+  color: var(--cp-downbeat);
+}
+
+.cp-note-role.is-student {
+  background: var(--cp-student-soft);
+  color: var(--cp-student);
+}
+
+.cp-note-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cp-share-drawer {
+  display: grid;
+  gap: 7px;
+  padding: 9px;
+  border-radius: 12px;
+  border: 1px solid var(--cp-line-strong);
+  background: var(--cp-bg);
+}
+
+.cp-field-label {
+  display: grid;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--cp-ink-2);
+}
+
+.cp-input, .cp-textarea {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--cp-line-strong);
+  background: var(--cp-surface);
+  color: var(--cp-ink);
+  font-family: var(--cp-font-mono);
+  font-size: 11px;
+}
+
+.cp-textarea {
+  resize: vertical;
+  min-height: 54px;
+}
+
+.cp-status {
+  font-size: 11px;
+  color: var(--cp-ink-2);
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: var(--cp-subtle);
+}
+
+.cp-status.is-error {
+  background: var(--cp-danger-bg);
+  color: var(--cp-danger-ink);
+}
+
+.cp-status.is-ok {
+  background: var(--cp-ok-bg);
+  color: var(--cp-ok-ink);
+}
+
+.cp-hint-kbd {
+  display: inline-block;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--cp-line-strong);
+  border-bottom-width: 2px;
+  background: var(--cp-surface);
+  font-family: var(--cp-font-mono);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.cp-notes-list {
+  display: grid;
+  gap: 4px;
+  max-height: 110px;
+  overflow-y: auto;
+}
+
+.cp-note-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--cp-surface);
+  border: 1px solid var(--cp-line);
+  font-size: 11px;
+}
+
+.cp-note-item-time {
+  font-family: var(--cp-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--cp-clave);
+  font-weight: 700;
+  flex-shrink: 0;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cp-cell,
+  .cp-btn,
+  .cp-blind-veil {
+    transition: none;
+  }
+}

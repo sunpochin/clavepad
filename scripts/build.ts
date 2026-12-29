@@ -13,7 +13,24 @@ const HEADERS_CONTENT = `/*
   Content-Security-Policy: default-src 'self'; script-src 'self' https://www.youtube.com https://s.ytimg.com; frame-src https://www.youtube-nocookie.com https://www.youtube.com; img-src 'self' data: https://i.ytimg.com https://*.ytimg.com; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; connect-src 'self' https://www.youtube.com; object-src 'none'; base-uri 'self'; form-action 'self'
 `;
 
-async function copyDir(srcDir: string, destDir: string): Promise<{ count: number; bytes: number }> {
+export interface CopyDirOptions {
+  /** 選用檔名白名單過濾器；未提供時複製所有一般檔案 */
+  fileFilter?: (name: string) => boolean;
+  /** 是否遞迴複製子目錄；catalog/ 等扁平靜態目錄應關閉以避免夾帶非預期子資料夾 */
+  recursive?: boolean;
+}
+
+/** runtime dist/catalog/ 僅允許頂層 .json 檔，避免把 README.md 或文件一起發佈至靜態網站 */
+export function isCatalogRuntimeFile(name: string): boolean {
+  return name.endsWith('.json');
+}
+
+export async function copyDir(
+  srcDir: string,
+  destDir: string,
+  options: CopyDirOptions = {},
+): Promise<{ count: number; bytes: number }> {
+  const { fileFilter, recursive = true } = options;
   await mkdir(destDir, { recursive: true });
   let count = 0;
   let bytes = 0;
@@ -22,10 +39,13 @@ async function copyDir(srcDir: string, destDir: string): Promise<{ count: number
     const srcPath = path.join(srcDir, entry.name);
     const destPath = path.join(destDir, entry.name);
     if (entry.isDirectory()) {
-      const sub = await copyDir(srcPath, destPath);
+      if (!recursive) continue;
+      const sub = await copyDir(srcPath, destPath, options);
       count += sub.count;
       bytes += sub.bytes;
     } else if (entry.isFile()) {
+      // entry.isFile() 會天然排除符號連結，搭配 fileFilter 確保 runtime 目錄只含允許的靜態檔
+      if (fileFilter && !fileFilter(entry.name)) continue;
       await copyFile(srcPath, destPath);
       const info = await stat(destPath);
       count += 1;
@@ -43,7 +63,7 @@ async function build() {
   let totalFiles = 0;
   let totalBytes = 0;
 
-  for (const name of ['index.html', 'privacy.html', 'terms.html', 'LICENSE']) {
+  for (const name of ['index.html', 'privacy.html', 'terms.html', 'handout.html', 'LICENSE']) {
     const src = path.join(ROOT, name);
     const dest = path.join(DIST, name);
     await copyFile(src, dest);
@@ -56,6 +76,14 @@ async function build() {
   totalFiles += srcStats.count;
   totalBytes += srcStats.bytes;
 
+  // 同源打包 CC0 靜態曲譜庫（僅限頂層 .json，排除 README.md 與子目錄），維持 connect-src 'self' CSP 不必放寬
+  const catalogStats = await copyDir(path.join(ROOT, 'catalog'), path.join(DIST, 'catalog'), {
+    fileFilter: isCatalogRuntimeFile,
+    recursive: false,
+  });
+  totalFiles += catalogStats.count;
+  totalBytes += catalogStats.bytes;
+
   // _headers 由 Cloudflare Workers Static Assets / Pages 自動解析套用至靜態回應
   const headersPath = path.join(DIST, '_headers');
   await writeFile(headersPath, HEADERS_CONTENT, 'utf8');
@@ -66,4 +94,6 @@ async function build() {
   console.log(`Built ClavePad static bundle -> dist/ (${totalFiles} files, ${totalBytes} bytes)`);
 }
 
-await build();
+if (import.meta.main) {
+  await build();
+}
