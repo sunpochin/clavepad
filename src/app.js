@@ -22,6 +22,7 @@ import { fetchCommunityBeatMap } from './catalog.js';
 import { createAudioCueEngine } from './audio-cue.js';
 import { loadDocument, loadProfile, saveDocument, saveProfile } from './storage.js';
 import { createBlankDocument, findPresetByVid, PRESET_SONGS } from './songs.js';
+import { getSafeSponsorUrl, SITE_CONFIG } from './site-config.js';
 import { buildInstantStampResult, decideTagChipAction } from './quick-stamp.js';
 
 const LOCAL_SPEEDS = [0.5, 0.75, 0.85, 1, 1.25];
@@ -185,6 +186,10 @@ const els = {
   mergeIncTeacher: /** @type {HTMLInputElement} */ ($('merge-inc-teacher')),
   mergeIncPeers: /** @type {HTMLInputElement} */ ($('merge-inc-peers')),
   confirmMergeBtn: /** @type {HTMLButtonElement} */ ($('confirm-merge-btn')),
+  openSupportBtn: /** @type {HTMLButtonElement} */ ($('open-support-btn')),
+  supportDialog: /** @type {HTMLDialogElement} */ ($('support-dialog')),
+  supportSponsorLink: /** @type {HTMLAnchorElement} */ ($('support-sponsor-link')),
+  supportSponsorNote: $('support-sponsor-note'),
 };
 
 function say(msg) {
@@ -1626,22 +1631,44 @@ function bindEvents() {
     renderNotesList();
   });
 
-  // 分享與匯入 Modal
+  // 分享與匯入 Modal / 支持開源 Modal
   els.openShareBtn.addEventListener('click', () => openShareDialog('export'));
   els.shareDialogClose.addEventListener('click', () => els.shareDialog.close());
-  // Safari 等尚未支援 closedby="any" 之瀏覽器輕量點擊背景關閉回退
+
+  const safeSponsorUrl = getSafeSponsorUrl(SITE_CONFIG.sponsorUrl);
+  if (safeSponsorUrl) {
+    els.supportSponsorLink.href = safeSponsorUrl;
+    els.supportSponsorLink.textContent = SITE_CONFIG.sponsorLabel;
+    els.supportSponsorLink.hidden = false;
+    els.supportSponsorNote.hidden = true;
+  } else {
+    els.supportSponsorLink.hidden = true;
+    els.supportSponsorNote.hidden = false;
+  }
+  els.openSupportBtn.addEventListener('click', () => {
+    if (typeof els.supportDialog.showModal === 'function') {
+      els.supportDialog.showModal();
+    }
+  });
+
+  // Safari 等尚未支援 closedby="any" 之瀏覽器輕量點擊背景關閉回退。
+  // 同時檢查 pointerdown 與 pointerup 都落在對話框外，避免在框內選字拖曳至遮罩放開時誤關；
+  // 改以座標範圍判斷而非 event.target，避免點擊對話框自身 padding 或子元素間隙時誤關。
   if (!('closedBy' in HTMLDialogElement.prototype)) {
-    els.shareDialog.addEventListener('click', (event) => {
-      if (event.target !== els.shareDialog) return;
-      const rect = els.shareDialog.getBoundingClientRect();
-      const inside = (
-        rect.top <= event.clientY &&
-        event.clientY <= rect.top + rect.height &&
-        rect.left <= event.clientX &&
-        event.clientX <= rect.left + rect.width
-      );
-      if (!inside) els.shareDialog.close();
-    });
+    const isOutsideDialog = (ev, dialog) => {
+      const rect = dialog.getBoundingClientRect();
+      return ev.clientX < rect.left || ev.clientX > rect.right || ev.clientY < rect.top || ev.clientY > rect.bottom;
+    };
+    for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+      let pressedOutside = false;
+      dialog.addEventListener('pointerdown', (ev) => {
+        pressedOutside = isOutsideDialog(ev, dialog);
+      });
+      dialog.addEventListener('pointerup', (ev) => {
+        if (pressedOutside && isOutsideDialog(ev, dialog)) dialog.close();
+        pressedOutside = false;
+      });
+    }
   }
   els.tabExport.addEventListener('click', () => switchDialogTab('export'));
   els.tabImport.addEventListener('click', () => switchDialogTab('import'));
@@ -1734,7 +1761,7 @@ function bindEvents() {
     ) {
       return;
     }
-    if (els.shareDialog.open || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (els.shareDialog.open || els.supportDialog.open || ev.ctrlKey || ev.metaKey || ev.altKey) return;
 
     const key = ev.key.toLowerCase();
     if (ev.code === 'Space' && !ev.repeat) {

@@ -37,6 +37,8 @@ jobs:
         run: |
           set -euo pipefail
           test -f dist/index.html
+          test -f dist/privacy.html
+          test -f dist/terms.html
           test -f dist/handout.html
           test -f dist/LICENSE
           test -f dist/_headers
@@ -48,7 +50,7 @@ jobs:
             [ -e "$entry" ] || continue
             name="$(basename "$entry")"
             case "$name" in
-              index.html|handout.html|LICENSE|_headers|src|catalog) ;;
+              index.html|privacy.html|terms.html|handout.html|LICENSE|_headers|src|catalog) ;;
               *)
                 echo "ERROR: Unexpected non-runtime entry found in dist/: dist/$name"
                 exit 1

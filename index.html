@@ -310,13 +310,24 @@
         快捷鍵：<kbd>Space</kbd> 播／停 · <kbd>P</kbd> 按住偷看盲聽 · <kbd>A</kbd>／<kbd>B</kbd> 設區間 · <kbd>L</kbd> 循環 · <kbd>N</kbd> 抓時間記筆記 · <kbd>C</kbd> 秒標 Conga · <kbd>T</kbd> 點第 1 拍 · <kbd>4</kbd> 標 4 拍過門
       </p>
       <p class="footer-meta">
-        零後端、免帳號：筆記僅存於你的瀏覽器。嵌入播放時會連線 YouTube；本專案採 <strong>MIT 程式碼授權</strong>，JSON 共筆格式採 <strong>CC0 1.0</strong>，與 Dance Stamp 獨立運作。
+        零後端、免帳號：筆記僅存於你的瀏覽器。嵌入播放使用 YouTube API Services，使用即代表同意
+        <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube 服務條款</a>
+        並適用
+        <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google 隱私權政策</a>。
+        本專案採 <strong>MIT 程式碼授權</strong>，JSON 共筆格式採 <strong>CC0 1.0</strong>，與 Dance Stamp 獨立運作。
       </p>
+      <nav class="footer-nav" aria-label="法律條款與開源資源">
+        <a href="/privacy.html">隱私權政策</a>
+        <a href="/terms.html">使用條款</a>
+        <a href="/LICENSE">MIT / CC0 授權</a>
+        <a href="https://github.com/sunpochin/clavepad" target="_blank" rel="noopener noreferrer">GitHub 原始碼</a>
+        <button type="button" id="open-support-btn" class="footer-link-btn">支持這個開源工具</button>
+      </nav>
     </footer>
   </main>
 
   <!-- 原生 Modal Dialog：分享壓縮網址 & 非破壞性匯入合併 -->
-  <dialog id="share-dialog" closedby="any" aria-labelledby="share-dialog-title">
+  <dialog id="share-dialog" class="modal-dialog" closedby="any" aria-labelledby="share-dialog-title">
     <div class="dialog-head">
       <h2 id="share-dialog-title">分享／疊加共筆（零後端網址）</h2>
       <button type="button" id="share-dialog-close" class="btn btn-ghost" aria-label="關閉分享視窗">關閉</button>
@@ -383,6 +394,25 @@
         </div>
       </div>
     </section>
+  </dialog>
+
+  <!-- 原生 Modal Dialog：支持開源計畫（核心永久免費，贊助連結僅在填入有效 HTTPS 時顯示） -->
+  <dialog id="support-dialog" class="modal-dialog" closedby="any" aria-labelledby="support-dialog-title">
+    <div class="dialog-head">
+      <h2 id="support-dialog-title">支持 ClavePad 開源計畫</h2>
+    </div>
+    <p class="dialog-note">
+      白話說：ClavePad 的核心練舞功能永遠免費、零廣告、免註冊，也沒有任何追蹤。程式碼採 MIT 開源，BeatMap JSON 格式採 CC0 1.0 開放給所有舞者與老師自由使用。
+    </p>
+    <div class="support-actions">
+      <a class="btn" href="https://github.com/sunpochin/clavepad" target="_blank" rel="noopener noreferrer">⭐ 到 GitHub 按 Star</a>
+      <a class="btn" href="https://github.com/sunpochin/clavepad/issues" target="_blank" rel="noopener noreferrer">💡 許願功能或回報問題</a>
+      <a id="support-sponsor-link" class="btn btn-primary" href="#" target="_blank" rel="noopener noreferrer" hidden>請作者喝杯咖啡</a>
+    </div>
+    <p id="support-sponsor-note" class="support-note">贊助連結尚未啟用（維護者可於 <code>src/site-config.js</code> 填入單一 HTTPS 連結立即開啟）。現在給 Repo 一顆 Star 或把工具分享給 Salsa 老師與舞友就是最大的支持！</p>
+    <form method="dialog" class="dialog-actions support-close-form">
+      <button type="submit" class="btn btn-ghost">關閉</button>
+    </form>
   </dialog>
 </body>
 </html>
