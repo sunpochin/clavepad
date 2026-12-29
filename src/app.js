@@ -1,4 +1,4 @@
-/* 檔案用途：ClavePad 主互動控制器（YouTube／本機雙引擎播放、平滑時鐘、減法視覺、盲聽遮罩、打拍器與三層共筆）。所在層：Web 控制器。主要關聯：beat-engine.js、share-codec.js、catalog.js、audio-cue.js、storage.js、songs.js。 */
+/* 檔案用途：ClavePad 主互動控制器（YouTube／本機雙引擎播放、平滑時鐘、減法視覺、盲聽遮罩、時間軸視覺帶、打拍器與三層共筆）。所在層：Web 控制器。主要關聯：beat-engine.js、timeline-bar.js、share-codec.js、catalog.js、quick-stamp.js、audio-cue.js、storage.js、songs.js。 */
 
 import {
   clampBpm,
@@ -11,6 +11,15 @@ import {
   parseTimeString,
   parseYouTubeId,
 } from './beat-engine.js';
+import {
+  buildTimelineModel,
+  computeTimelineDurationMs,
+  DEFAULT_CLUSTER_GAP_PCT,
+  MAX_MARKER_SPACING_PCT,
+  msToTimelinePct,
+  pctToTimelineMs,
+  resolveNoteLoopRange,
+} from './timeline-bar.js';
 import {
   decodeSharePayload,
   encodeSharePayload,
@@ -87,6 +96,20 @@ const state = {
   catalogAbortController: /** @type {AbortController|null} */ (null),
   catalogSuggestion: /** @type {any} */ (null),
   dismissedCatalogVids: new Set(),
+  timelineDurationMs: 30_000,
+  lastKnownPlayerDurationMs: 0,
+  selectedTimelineNote: /** @type {{layerId:string, noteId:string}|null} */ (null),
+  lastPlayheadPct: -1,
+  lastTimelineSpacingKey: '',
+  // 使用 null 作為「尚未繪製／已失效」哨兵值，避免空字串警告（例如清除越界提示為 ''）被快取誤判略過
+  lastClockText: /** @type {string|null} */ (null),
+  lastClaveBadge: /** @type {string|null} */ (null),
+  lastBpmText: /** @type {string|null} */ (null),
+  lastPhraseText: /** @type {string|null} */ (null),
+  lastRangeHint: /** @type {string|null} */ (null),
+  lastBigBeat: /** @type {string|null} */ (null),
+  lastBigBeatClass: /** @type {string|null} */ (null),
+  lastNoteEvalMs: /** @type {number|null} */ (null),
 };
 
 const els = {
@@ -115,6 +138,20 @@ const els = {
   catalogDismissBtn: /** @type {HTMLButtonElement} */ ($('catalog-dismiss-btn')),
   ytMount: $('yt-player-mount'),
   localPlayer: /** @type {HTMLVideoElement} */ ($('local-media-player')),
+  miniTimelineWrap: $('mini-timeline-wrap'),
+  miniTimelineBar: $('mini-timeline-bar'),
+  timelineSegments: $('timeline-segments'),
+  timelineLoopSpan: $('timeline-loop-span'),
+  timelineNoteRange: $('timeline-note-range'),
+  timelinePlayhead: $('timeline-playhead'),
+  timelineMarkers: $('timeline-markers'),
+  timelineFilterBadge: $('timeline-filter-badge'),
+  timelineDurationReadout: $('timeline-duration-readout'),
+  timelinePopover: $('timeline-popover'),
+  timelinePopoverMeta: $('timeline-popover-meta'),
+  timelinePopoverText: $('timeline-popover-text'),
+  timelinePopoverLoopBtn: /** @type {HTMLButtonElement} */ ($('timeline-popover-loop-btn')),
+  timelinePopoverClose: /** @type {HTMLButtonElement} */ ($('timeline-popover-close')),
   playPauseBtn: /** @type {HTMLButtonElement} */ ($('play-pause-btn')),
   prevPhraseBtn: /** @type {HTMLButtonElement} */ ($('prev-phrase-btn')),
   currentTimeOut: $('current-time-readout'),
@@ -367,6 +404,7 @@ async function mountYouTubeVideo(vid, useStandardHost = false) {
         state.ytReady = true;
         applyIframePrivacyAttrs(ev.target);
         updateAvailableYtRates();
+        maybeRefreshTimelineForDuration();
         syncPlayButtonText();
       },
       onStateChange: (ev) => {
@@ -385,6 +423,7 @@ async function mountYouTubeVideo(vid, useStandardHost = false) {
           smoothClock.setPlaying(false, nowPerf, state.playbackRate);
           smoothClock.reset(tMs);
         }
+        maybeRefreshTimelineForDuration();
         syncPlayButtonText();
       },
       onPlaybackRateChange: (ev) => {
@@ -442,7 +481,9 @@ function mountLocalMedia(file) {
   els.engineBadge.className = 'badge badge-local';
   els.songSubtitle.textContent = `已掛載本機檔：${file.name}（保留目前共筆、支援 0.85× 與無縫 A-B 循環）`;
   state.availableRates = LOCAL_SPEEDS;
+  state.lastKnownPlayerDurationMs = 0;
   renderSpeedButtons();
+  renderTimelineBar();
   say(`已切換至本機音檔「${file.name}」，可自由使用 0.85× 與無縫 A-B 循環。`);
 }
 
@@ -518,6 +559,9 @@ async function loadSongByVid(vid, opts = {}) {
   state.lastCueKey = '';
   state.lastPaintedStep = -2;
   state.loopEnabled = false;
+  state.lastKnownPlayerDurationMs = 0;
+  state.lastPlayheadPct = -1;
+  closeTimelinePopover();
   els.noteSubmitBtn.textContent = '加入筆記';
 
   els.songTitle.textContent = nextDoc.title;
@@ -637,6 +681,266 @@ function renderLoopReadout() {
   els.loopReadout.textContent = loop.aMs !== null || loop.bMs !== null ? `${aTxt} → ${bTxt}` : '未設區間';
   els.toggleLoopBtn.setAttribute('aria-pressed', String(state.loopEnabled));
   els.toggleLoopBtn.textContent = state.loopEnabled ? '循環開' : '循環關';
+}
+
+/* ---------------- 橫向 8 拍時間軸視覺帶 ---------------- */
+
+function getPlayerDurationMs() {
+  if (state.mode === 'local') {
+    const dur = els.localPlayer.duration;
+    return typeof dur === 'number' && Number.isFinite(dur) && dur > 0 ? Math.round(dur * 1000) : 0;
+  }
+  if (state.mode === 'youtube' && state.ytReady && typeof state.ytPlayer?.getDuration === 'function') {
+    const dur = state.ytPlayer.getDuration();
+    return typeof dur === 'number' && Number.isFinite(dur) && dur > 0 ? Math.round(dur * 1000) : 0;
+  }
+  return 0;
+}
+
+function getPresetDurationSec() {
+  return findPresetByVid(state.doc?.vid)?.durationSec || 0;
+}
+
+function maybeRefreshTimelineForDuration() {
+  const nextDur = getPlayerDurationMs();
+  if (nextDur !== state.lastKnownPlayerDurationMs) {
+    state.lastKnownPlayerDurationMs = nextDur;
+    renderTimelineBar();
+  }
+}
+
+function applyLoopRange(aMs, bMs, message) {
+  state.doc.loop = { aMs, bMs };
+  state.loopEnabled = true;
+  renderLoopReadout();
+  renderTimelineBar();
+  seekToMs(aMs);
+  void persistCurrentDoc();
+  if (message) say(message);
+}
+
+function invalidateClockDisplayCache() {
+  // 重置為 null（而非 ''）才能保證像「清除越界提示為 ''」這類狀態變化在下一幀一定會重寫 DOM
+  state.lastClockText = null;
+  state.lastClaveBadge = null;
+  state.lastBpmText = null;
+  state.lastPhraseText = null;
+  state.lastRangeHint = null;
+  state.lastBigBeat = null;
+  state.lastBigBeatClass = null;
+  state.lastNoteEvalMs = null;
+  // 試聽拍型會直接重繪 beatGrid 而不更新 lastPaintedStep，失效時同步歸位才能確保切回分頁後立即畫回真實媒體拍點
+  state.lastPaintedStep = -2;
+}
+
+function getTimelineHitTargetPx() {
+  return window.matchMedia?.('(pointer: coarse)').matches ? 44 : 24;
+}
+
+function getTimelineSpacingInfo() {
+  const trackWidth = els.miniTimelineBar?.clientWidth || 0;
+  const hitPx = getTimelineHitTargetPx();
+  const minSpacingPct = trackWidth > 0
+    ? Math.max(DEFAULT_CLUSTER_GAP_PCT, hitPx / trackWidth)
+    : DEFAULT_CLUSTER_GAP_PCT;
+  // 以夾緊後的 0.1% 精度搭配熱區尺寸分桶，避免 1px 抖動或軌道高度（data-lanes）變化引發多餘重繪與 ResizeObserver 迴圈
+  const clampedForKey = Math.min(MAX_MARKER_SPACING_PCT, minSpacingPct);
+  const key = `${hitPx}:${Math.round(clampedForKey * 1000)}`;
+  return { minSpacingPct, key };
+}
+
+function matchesSelectedTimelineNote(layerId, noteId) {
+  const sel = state.selectedTimelineNote;
+  return Boolean(sel && sel.layerId === layerId && sel.noteId === noteId);
+}
+
+function findNoteInLayer(layerId, noteId) {
+  const layer = (state.doc?.layers || []).find((l) => l.id === layerId);
+  if (!layer) return null;
+  const note = layer.notes.find((n) => n.id === noteId);
+  return note ? { layer, note } : null;
+}
+
+function syncTimelinePlayhead(timeMs) {
+  const pct = msToTimelinePct(timeMs, state.timelineDurationMs);
+  // 暫停或極小變化時略過寫入，減少每幀無意義的樣式更新
+  if (Math.abs(pct - state.lastPlayheadPct) < 0.0002) return;
+  state.lastPlayheadPct = pct;
+  // 直接寫入 transform 留在 GPU 合成層，避免自訂變數觸發子層連鎖樣式重算
+  els.timelinePlayhead.style.transform = `translateX(${(pct * 100).toFixed(4)}%)`;
+}
+
+function laneTopPct(lane, laneCount) {
+  if (laneCount <= 1) return 50;
+  if (laneCount === 2) return lane === 0 ? 28 : 72;
+  if (laneCount === 3) return lane === 0 ? 18 : lane === 1 ? 50 : 82;
+  return ((lane + 0.5) / laneCount) * 100;
+}
+
+function syncTimelineMarkerSelectionUi() {
+  for (const btn of els.timelineMarkers.querySelectorAll('.timeline-marker')) {
+    const selected = matchesSelectedTimelineNote(
+      btn.getAttribute('data-layer-id') || '',
+      btn.getAttribute('data-note-id') || '',
+    );
+    btn.classList.toggle('is-selected', selected);
+    btn.setAttribute('aria-pressed', String(selected));
+  }
+}
+
+function renderTimelineNoteRange(marker) {
+  if (!marker || marker.endPct === null || marker.endPct <= marker.startPct) {
+    els.timelineNoteRange.hidden = true;
+    return;
+  }
+  els.timelineNoteRange.hidden = false;
+  els.timelineNoteRange.dataset.role = marker.role;
+  els.timelineNoteRange.style.left = `${marker.startPct * 100}%`;
+  els.timelineNoteRange.style.width = `${(marker.endPct - marker.startPct) * 100}%`;
+}
+
+function openTimelinePopover(marker) {
+  state.selectedTimelineNote = { layerId: marker.layerId, noteId: marker.id };
+  const roleLabel = marker.role === 'teacher' ? '老師' : '學生';
+  const tagLabel = TAG_LABELS[marker.tag] || marker.tag;
+  const rangeText = marker.endMs !== null
+    ? `${formatTimeMs(marker.startMs)}–${formatTimeMs(marker.endMs)}`
+    : formatTimeMs(marker.startMs);
+
+  els.timelinePopoverMeta.textContent = `${rangeText} · ${roleLabel}（${marker.author}）· ${tagLabel}`;
+  els.timelinePopoverText.textContent = marker.text;
+  els.timelinePopover.hidden = false;
+  renderTimelineNoteRange(marker);
+  syncTimelineMarkerSelectionUi();
+}
+
+function closeTimelinePopover(restoreFocus = false) {
+  const prevSel = state.selectedTimelineNote;
+  const focusWasInside = els.timelinePopover.contains(document.activeElement);
+  state.selectedTimelineNote = null;
+  els.timelinePopover.hidden = true;
+  els.timelineNoteRange.hidden = true;
+  syncTimelineMarkerSelectionUi();
+  if (restoreFocus && focusWasInside && prevSel) {
+    const targetBtn = [...els.timelineMarkers.querySelectorAll('.timeline-marker')]
+      .find((el) => (
+        (el.getAttribute('data-layer-id') || '') === prevSel.layerId &&
+        (el.getAttribute('data-note-id') || '') === prevSel.noteId
+      ));
+    if (targetBtn instanceof HTMLElement) targetBtn.focus();
+  }
+}
+
+function formatNoteLoopMessage(note, range) {
+  const isRanged = typeof note?.endMs === 'number' && Number.isFinite(note.endMs) && Math.round(note.endMs) > Math.round(note.startMs);
+  const sourceLabel = isRanged ? '筆記區間' : '所屬樂句／預設 8 秒';
+  return `已依${sourceLabel}設定 A-B 循環：${formatTimeMs(range.aMs)} → ${formatTimeMs(range.bMs)}`;
+}
+
+function renderTimelineBar() {
+  if (!state.doc) return;
+  const playerDur = getPlayerDurationMs();
+  state.lastKnownPlayerDurationMs = playerDur;
+  const totalDurationMs = computeTimelineDurationMs(state.doc, playerDur, getPresetDurationSec());
+  state.timelineDurationMs = totalDurationMs;
+  // 總長度可能改變，重置快取確保播放針重新對齊
+  state.lastPlayheadPct = -1;
+
+  // 若重新繪製時鍵盤焦點正停在某顆時間軸圓點（例如 Shift+Enter），重建後需還原焦點
+  const activeEl = document.activeElement;
+  const focusedMarker = activeEl instanceof HTMLElement && els.timelineMarkers.contains(activeEl)
+    ? {
+      layerId: activeEl.dataset.layerId || '',
+      noteId: activeEl.dataset.noteId || '',
+    }
+    : null;
+
+  const { minSpacingPct, key: spacingKey } = getTimelineSpacingInfo();
+  state.lastTimelineSpacingKey = spacingKey;
+  const model = buildTimelineModel(state.doc, totalDurationMs, {
+    layerFilter: state.layerFilter,
+    tagFilter: state.tagFilter,
+    minSpacingPct,
+  });
+
+  els.miniTimelineBar.dataset.lanes = String(model.laneCount);
+  els.timelineDurationReadout.textContent = formatTimeMs(totalDurationMs);
+  els.timelineFilterBadge.hidden = state.layerFilter === 'all' && state.tagFilter === 'all';
+
+  const segNodes = model.segments.map((seg) => {
+    const div = document.createElement('div');
+    div.className = `timeline-seg timeline-seg-${seg.beats}${seg.extrapolated ? ' is-extrapolated' : ''}`;
+    div.style.left = `${seg.startPct * 100}%`;
+    div.style.width = `${seg.widthPct * 100}%`;
+    if (seg.beats === 4 && seg.widthPct >= 0.035) {
+      const label = document.createElement('span');
+      label.className = 'timeline-seg-label';
+      label.textContent = '4';
+      div.append(label);
+    }
+    return div;
+  });
+  els.timelineSegments.replaceChildren(...segNodes);
+
+  if (model.loop && model.loop.bPct > model.loop.aPct) {
+    els.timelineLoopSpan.hidden = false;
+    els.timelineLoopSpan.dataset.enabled = String(state.loopEnabled);
+    els.timelineLoopSpan.style.left = `${model.loop.aPct * 100}%`;
+    els.timelineLoopSpan.style.width = `${(model.loop.bPct - model.loop.aPct) * 100}%`;
+  } else {
+    els.timelineLoopSpan.hidden = true;
+  }
+
+  let selectedMarker = null;
+  let focusTargetBtn = null;
+  const markerNodes = model.markers.map((marker) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    const isSelected = matchesSelectedTimelineNote(marker.layerId, marker.id);
+    if (isSelected) selectedMarker = marker;
+    if (focusedMarker && focusedMarker.layerId === marker.layerId && focusedMarker.noteId === marker.id) {
+      focusTargetBtn = btn;
+    }
+    btn.className = `timeline-marker timeline-marker-${marker.role}${isSelected ? ' is-selected' : ''}`;
+    btn.dataset.layerId = marker.layerId;
+    btn.dataset.noteId = marker.id;
+    btn.dataset.tag = marker.tag;
+    btn.setAttribute('aria-label', marker.label);
+    btn.setAttribute('aria-pressed', String(isSelected));
+    btn.title = marker.label;
+    btn.style.left = `${marker.startPct * 100}%`;
+    btn.style.top = `${laneTopPct(marker.lane, model.laneCount)}%`;
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (ev.shiftKey) {
+        const range = resolveNoteLoopRange(marker, state.doc, state.timelineDurationMs);
+        // 先記錄選取鍵，交給 applyLoopRange 內的 renderTimelineBar 統一重開預覽泡泡，避免重複更新 DOM
+        state.selectedTimelineNote = { layerId: marker.layerId, noteId: marker.id };
+        applyLoopRange(range.aMs, range.bMs, formatNoteLoopMessage(marker, range));
+        return;
+      }
+      seekToMs(marker.startMs);
+      openTimelinePopover(marker);
+    });
+    return btn;
+  });
+  els.timelineMarkers.replaceChildren(...markerNodes);
+
+  if (focusTargetBtn instanceof HTMLElement) {
+    focusTargetBtn.focus();
+  }
+
+  if (state.selectedTimelineNote) {
+    if (selectedMarker) {
+      openTimelinePopover(selectedMarker);
+    } else {
+      closeTimelinePopover();
+    }
+  } else {
+    els.timelineNoteRange.hidden = true;
+  }
+
+  syncTimelinePlayhead(getCurrentTimeMs());
 }
 
 function renderIdentityUi() {
@@ -765,6 +1069,8 @@ function getFlattenedFilteredNotes() {
 }
 
 function renderNotesList(activeTimeMs = getCurrentTimeMs()) {
+  // 清單重建後需重新評估筆記亮起狀態
+  state.lastNoteEvalMs = -1;
   const items = getFlattenedFilteredNotes();
   if (items.length === 0) {
     const empty = document.createElement('li');
@@ -819,12 +1125,7 @@ function renderNotesList(activeTimeMs = getCurrentTimeMs()) {
       loopBtn.className = 'mini-btn';
       loopBtn.textContent = '循環這段';
       loopBtn.addEventListener('click', () => {
-        state.doc.loop = { aMs: note.startMs, bMs: note.endMs };
-        state.loopEnabled = true;
-        renderLoopReadout();
-        seekToMs(note.startMs);
-        void persistCurrentDoc();
-        say(`已設定 A-B 循環：${formatTimeMs(note.startMs)} → ${formatTimeMs(note.endMs)}`);
+        applyLoopRange(note.startMs, note.endMs, `已設定 A-B 循環：${formatTimeMs(note.startMs)} → ${formatTimeMs(note.endMs)}`);
       });
       actions.append(loopBtn);
     }
@@ -865,6 +1166,7 @@ function renderNotesList(activeTimeMs = getCurrentTimeMs()) {
         }
         renderLayerFilterOptions();
         renderNotesList();
+        renderTimelineBar();
         void persistCurrentDoc();
         say('已刪除該則筆記。');
       });
@@ -897,6 +1199,8 @@ function renderAllUi() {
   renderLayerFilterOptions();
   renderTagPicker();
   renderNotesList();
+  renderTimelineBar();
+  invalidateClockDisplayCache();
   renderClockFrame(getCurrentTimeMs());
 }
 
@@ -906,6 +1210,7 @@ function updateAnchors(nextAnchors, msg) {
   state.doc.anchors = normalizeAnchors(nextAnchors);
   state.lastCueKey = '';
   renderAnchorList();
+  renderTimelineBar();
   renderClockFrame(getCurrentTimeMs());
   void persistCurrentDoc();
   if (msg) say(msg);
@@ -966,38 +1271,55 @@ function removeAnchor(idx) {
 /* ---------------- 即時動畫迴圈（60fps 補間與 A-B 循環） ---------------- */
 
 function renderClockFrame(timeMs) {
-  els.currentTimeOut.textContent = formatTimeMs(timeMs);
+  const timeText = formatTimeMs(timeMs);
+  if (timeText !== state.lastClockText) {
+    state.lastClockText = timeText;
+    els.currentTimeOut.textContent = timeText;
+  }
   if (!state.doc) return;
+  syncTimelinePlayhead(timeMs);
 
   const beatTimeMs = timeMs + state.audioCueOffsetMs;
   const pos = evaluateBeatPosition(state.doc, beatTimeMs);
   const claveTypeLabel = pos.claveType === 'rumba' ? 'Rumba' : 'Son';
-  els.claveDirBadge.textContent = pos.clave === 'none' ? '無 Clave' : `${claveTypeLabel} · ${pos.clave}`;
-  els.bpmReadout.textContent = `${pos.localBpm} BPM`;
-  els.phraseReadout.textContent = pos.hasAnchors && !pos.outOfRange ? `第 ${pos.phraseIndex} 句（${pos.phraseBeats} 拍）` : '超出標記區';
+  const claveBadgeText = pos.clave === 'none' ? '無 Clave' : `${claveTypeLabel} · ${pos.clave}`;
+  const bpmText = `${pos.localBpm} BPM`;
+  const phraseText = pos.hasAnchors && !pos.outOfRange ? `第 ${pos.phraseIndex} 句（${pos.phraseBeats} 拍）` : '超出標記區';
+
+  if (claveBadgeText !== state.lastClaveBadge) {
+    state.lastClaveBadge = claveBadgeText;
+    els.claveDirBadge.textContent = claveBadgeText;
+  }
+  if (bpmText !== state.lastBpmText) {
+    state.lastBpmText = bpmText;
+    els.bpmReadout.textContent = bpmText;
+  }
+  if (phraseText !== state.lastPhraseText) {
+    state.lastPhraseText = phraseText;
+    els.phraseReadout.textContent = phraseText;
+  }
+
+  let nextRangeHint = '';
+  let nextBigBeat = '—';
+  let nextBigBeatClass = 'big-count';
 
   if (!pos.hasAnchors) {
-    els.beatRangeHint.textContent = '尚未設定節拍錨點。展開下方「老師打拍工作區」點幾下第 1 拍吧。';
-    els.bigBeatNumber.textContent = '—';
-    els.bigBeatNumber.className = 'big-count';
+    nextRangeHint = '尚未設定節拍錨點。展開下方「老師打拍工作區」點幾下第 1 拍吧。';
     if (state.lastPaintedStep !== -1) {
       state.lastPaintedStep = -1;
       renderBeatGrid(-1, '3-2');
     }
   } else if (pos.outOfRange) {
-    els.beatRangeHint.textContent = '目前不在已標記的 20–40 秒樂句範圍內（可按「上 8 拍」或「設循環」回到精華段）。';
-    els.bigBeatNumber.textContent = '—';
-    els.bigBeatNumber.className = 'big-count';
+    nextRangeHint = '目前不在已標記的 20–40 秒樂句範圍內（可按「上 8 拍」或「設循環」回到精華段）。';
     if (state.lastPaintedStep !== -1) {
       state.lastPaintedStep = -1;
       renderBeatGrid(-1, pos.clave);
     }
   } else {
-    els.beatRangeHint.textContent = '';
-    els.bigBeatNumber.textContent = pos.stepLabel;
+    nextBigBeat = pos.stepLabel;
     const accents = getAccentMap(state.filter, pos.claveType, pos.clave);
     const activeCell = accents[pos.subStep];
-    els.bigBeatNumber.className = `big-count${activeCell?.primary ? ` accent-${activeCell.primary}` : ''}`;
+    nextBigBeatClass = `big-count${activeCell?.primary ? ` accent-${activeCell.primary}` : ''}`;
 
     if (state.lastPaintedStep !== pos.subStep || !els.beatGrid.children.length) {
       state.lastPaintedStep = pos.subStep;
@@ -1013,17 +1335,35 @@ function renderClockFrame(timeMs) {
     }
   }
 
-  // 只在作用中的筆記集合改變時才切換 CSS class，維持低開銷
-  const activeIds = [];
-  for (const card of els.notesList.querySelectorAll('.note-card')) {
-    const id = card.getAttribute('data-note-id');
-    const found = findNoteById(id);
-    if (!found) continue;
-    const hit = timeMs >= found.note.startMs && timeMs <= (found.note.endMs ?? found.note.startMs + 2500);
-    card.classList.toggle('is-active', hit);
-    if (hit) activeIds.push(id);
+  if (nextRangeHint !== state.lastRangeHint) {
+    state.lastRangeHint = nextRangeHint;
+    els.beatRangeHint.textContent = nextRangeHint;
   }
-  state.lastActiveNoteIds = activeIds.join(',');
+  if (nextBigBeat !== state.lastBigBeat) {
+    state.lastBigBeat = nextBigBeat;
+    els.bigBeatNumber.textContent = nextBigBeat;
+  }
+  if (nextBigBeatClass !== state.lastBigBeatClass) {
+    state.lastBigBeatClass = nextBigBeatClass;
+    els.bigBeatNumber.className = nextBigBeatClass;
+  }
+
+  // 時間未變（例如暫停待機）時略過整份筆記掃描，減少 60fps 無意義的 DOM 查詢與樣式切換
+  if (timeMs !== state.lastNoteEvalMs) {
+    state.lastNoteEvalMs = timeMs;
+    const activeIds = [];
+    for (const card of els.notesList.querySelectorAll('.note-card')) {
+      const id = card.getAttribute('data-note-id');
+      const found = findNoteById(id);
+      if (!found) continue;
+      const hit = timeMs >= found.note.startMs && timeMs <= (found.note.endMs ?? found.note.startMs + 2500);
+      if (card.classList.contains('is-active') !== hit) {
+        card.classList.toggle('is-active', hit);
+      }
+      if (hit) activeIds.push(id);
+    }
+    state.lastActiveNoteIds = activeIds.join(',');
+  }
 }
 
 function findNoteById(id) {
@@ -1079,12 +1419,18 @@ function startLoop() {
 let stopPreviewFn = null;
 function stopPatternPreview() {
   if (stopPreviewFn) {
-    stopPreviewFn();
+    const stop = stopPreviewFn;
     stopPreviewFn = null;
+    stop();
+    return;
   }
   cueEngine.stopPreview();
   els.patternPreviewBtn.setAttribute('aria-pressed', 'false');
   els.patternPreviewBtn.textContent = '試聽拍型';
+  invalidateClockDisplayCache();
+  if (state.doc) {
+    renderClockFrame(getCurrentTimeMs());
+  }
 }
 
 function togglePatternPreview() {
@@ -1114,8 +1460,10 @@ function togglePatternPreview() {
       renderBeatGrid(step, previewClave);
     },
     onStop: () => {
+      stopPreviewFn = null;
       els.patternPreviewBtn.setAttribute('aria-pressed', 'false');
       els.patternPreviewBtn.textContent = '試聽拍型';
+      invalidateClockDisplayCache();
       renderClockFrame(getCurrentTimeMs());
     },
   });
@@ -1223,6 +1571,7 @@ function bindEvents() {
       localLayer.author = state.profile.author;
       renderLayerFilterOptions();
       renderNotesList();
+      renderTimelineBar();
       void persistCurrentDoc();
     }
     renderIdentityUi();
@@ -1266,6 +1615,10 @@ function bindEvents() {
     say('已略過此曲的社群節拍底圖提示（本機筆記不受影響）。');
   });
 
+  els.localPlayer.addEventListener('loadedmetadata', () => {
+    if (state.mode !== 'local') return;
+    maybeRefreshTimelineForDuration();
+  });
   els.localPlayer.addEventListener('play', () => {
     if (state.mode !== 'local') return;
     stopPatternPreview();
@@ -1282,6 +1635,50 @@ function bindEvents() {
     state.isPlaying = false;
     syncPlayButtonText();
   });
+
+  // 橫向時間軸視覺帶：點空白處跳轉，點圓點後的動作泡泡支援單手設 A-B 循環
+  els.miniTimelineBar.addEventListener('click', (ev) => {
+    const target = /** @type {HTMLElement | null} */ (ev.target);
+    if (target?.closest('.timeline-marker')) return;
+    const rect = els.miniTimelineBar.getBoundingClientRect();
+    const pct = (ev.clientX - rect.left) / Math.max(1, rect.width);
+    const ms = pctToTimelineMs(pct, state.timelineDurationMs);
+    closeTimelinePopover();
+    seekToMs(ms);
+  });
+  els.timelinePopoverClose.addEventListener('click', () => closeTimelinePopover(true));
+  els.timelinePopoverLoopBtn.addEventListener('click', () => {
+    if (!state.selectedTimelineNote) return;
+    const found = findNoteInLayer(
+      state.selectedTimelineNote.layerId,
+      state.selectedTimelineNote.noteId,
+    );
+    if (!found) {
+      closeTimelinePopover();
+      return;
+    }
+    const range = resolveNoteLoopRange(found.note, state.doc, state.timelineDurationMs);
+    applyLoopRange(range.aMs, range.bMs, formatNoteLoopMessage(found.note, range));
+  });
+  document.addEventListener('click', (ev) => {
+    if (els.timelinePopover.hidden) return;
+    const target = /** @type {Node | null} */ (ev.target);
+    if (target && !els.miniTimelineWrap.contains(target)) {
+      closeTimelinePopover();
+    }
+  });
+  const maybeRefreshTimelineForWidth = () => {
+    if (!state.doc) return;
+    const { key } = getTimelineSpacingInfo();
+    if (key === state.lastTimelineSpacingKey) return;
+    renderTimelineBar();
+  };
+  if (typeof ResizeObserver === 'function') {
+    const timelineResizeObserver = new ResizeObserver(maybeRefreshTimelineForWidth);
+    timelineResizeObserver.observe(els.miniTimelineBar);
+  } else {
+    window.addEventListener('resize', maybeRefreshTimelineForWidth);
+  }
 
   // 播停與 A-B 循環
   els.playPauseBtn.addEventListener('click', togglePlayPause);
@@ -1301,6 +1698,7 @@ function bindEvents() {
     const bMs = state.doc.loop.bMs !== null && state.doc.loop.bMs > ms ? state.doc.loop.bMs : null;
     state.doc.loop = { aMs: ms, bMs };
     renderLoopReadout();
+    renderTimelineBar();
     void persistCurrentDoc();
     say(`已設循環起點 A：${formatTimeMs(ms)}`);
   });
@@ -1314,6 +1712,7 @@ function bindEvents() {
     state.doc.loop = { aMs, bMs: ms };
     state.loopEnabled = true;
     renderLoopReadout();
+    renderTimelineBar();
     void persistCurrentDoc();
     say(`已設循環區間：${formatTimeMs(aMs)} → ${formatTimeMs(ms)}（循環已開啟）`);
   });
@@ -1324,12 +1723,14 @@ function bindEvents() {
     }
     state.loopEnabled = !state.loopEnabled;
     renderLoopReadout();
+    renderTimelineBar();
     say(state.loopEnabled ? 'A-B 循環已開啟。' : 'A-B 循環已關閉。');
   });
   els.clearLoopBtn.addEventListener('click', () => {
     state.doc.loop = { aMs: null, bMs: null };
     state.loopEnabled = false;
     renderLoopReadout();
+    renderTimelineBar();
     void persistCurrentDoc();
     say('已清除 A-B 區間。');
   });
@@ -1417,6 +1818,7 @@ function bindEvents() {
   els.fallbackBpmInput.addEventListener('change', () => {
     state.doc.fallbackBpm = clampBpm(Number(els.fallbackBpmInput.value));
     els.fallbackBpmInput.value = String(state.doc.fallbackBpm);
+    renderTimelineBar();
     renderClockFrame(getCurrentTimeMs());
     void persistCurrentDoc();
   });
@@ -1483,6 +1885,7 @@ function bindEvents() {
     state.lastInstantStamp = { layerId: targetLayer.id, noteId: newNote.id };
     renderLayerFilterOptions();
     renderNotesList(startMs);
+    renderTimelineBar();
     triggerStampPulse(newNote.id);
     void persistCurrentDoc();
 
@@ -1516,6 +1919,7 @@ function bindEvents() {
     }
     renderLayerFilterOptions();
     renderNotesList();
+    renderTimelineBar();
     if (layer && layer.notes.length < beforeCount) {
       void persistCurrentDoc();
       say('已復原剛剛的秒標。');
@@ -1619,16 +2023,19 @@ function bindEvents() {
     els.noteEndInput.value = '';
     renderLayerFilterOptions();
     renderNotesList();
+    renderTimelineBar();
     void persistCurrentDoc();
   });
 
   els.layerFilterSelect.addEventListener('change', () => {
     state.layerFilter = els.layerFilterSelect.value;
     renderNotesList();
+    renderTimelineBar();
   });
   els.tagFilterSelect.addEventListener('change', () => {
     state.tagFilter = els.tagFilterSelect.value;
     renderNotesList();
+    renderTimelineBar();
   });
 
   // 分享與匯入 Modal / 支持開源 Modal
@@ -1754,6 +2161,10 @@ function bindEvents() {
   // 全域快捷鍵（輸入框內停用）
   document.addEventListener('keydown', (ev) => {
     if (ev.isComposing) return;
+    if (ev.key === 'Escape' && !els.shareDialog.open && !els.timelinePopover.hidden) {
+      closeTimelinePopover(true);
+      return;
+    }
     const target = /** @type {HTMLElement | null} */ (ev.target);
     if (
       target &&
@@ -1795,7 +2206,16 @@ function bindEvents() {
   });
 
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) cueEngine.suspend();
+    if (!document.hidden) return;
+    const wasPreviewing = Boolean(stopPreviewFn || cueEngine.isPreviewing());
+    cueEngine.suspend();
+    if (wasPreviewing) {
+      // suspend() 只停止計時器而不會觸發 onStop，因此必須手動重設試聽按鈕狀態並清空 stopPreviewFn
+      stopPreviewFn = null;
+      els.patternPreviewBtn.setAttribute('aria-pressed', 'false');
+      els.patternPreviewBtn.textContent = '試聽拍型';
+    }
+    invalidateClockDisplayCache();
   });
   window.addEventListener('pagehide', () => {
     cueEngine.suspend();
