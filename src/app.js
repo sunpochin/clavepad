@@ -1,4 +1,4 @@
-/* 檔案用途：ClavePad 主互動控制器（YouTube／本機雙引擎播放、平滑時鐘、減法視覺、腳步對照、盲聽遮罩、時間軸視覺帶、練習自動化、打拍器與三層共筆）。所在層：Web 控制器。主要關聯：beat-engine.js、footwork.js、timeline-bar.js、practice-automation.js、speed-control.js、loop-trim.js、share-codec.js、catalog.js、quick-stamp.js、audio-cue.js、storage.js、songs.js。 */
+/* 檔案用途：ClavePad 主互動控制器（YouTube／本機雙引擎播放、平滑時鐘、減法視覺、腳步對照、盲聽遮罩、時間軸視覺帶、練習自動化、循環區間書籤、打拍器與三層共筆）。所在層：Web 控制器。主要關聯：beat-engine.js、footwork.js、timeline-bar.js、practice-automation.js、speed-control.js、loop-trim.js、loop-sections.js、share-codec.js、catalog.js、quick-stamp.js、audio-cue.js、storage.js、songs.js。 */
 
 import {
   clampBpm,
@@ -50,6 +50,20 @@ import {
   resolveTrackDurationMs,
   snapPointToNearestAnchor,
 } from './loop-trim.js';
+import {
+  createLoopSection,
+  exportLoopSectionsJson,
+  importLoopSectionsJson,
+  loadLoopSections,
+  MAX_LOOP_SECTIONS,
+  MAX_SECTION_NAME_LENGTH,
+  mergeLoopSections,
+  moveLoopSection,
+  removeLoopSection,
+  renameLoopSection,
+  resolveNumberHotkeyAction,
+  saveLoopSections,
+} from './loop-sections.js';
 import { loadDocument, loadProfile, saveDocument, saveProfile } from './storage.js';
 import { createBlankDocument, findPresetByVid, PRESET_SONGS } from './songs.js';
 import { getSafeSponsorUrl, SITE_CONFIG } from './site-config.js';
@@ -108,6 +122,9 @@ const state = {
   peeking: false,
   loopEnabled: false,
   requestedRate: 1,
+  loopSections: /** @type {Array<any>} */ ([]),
+  activeSectionId: /** @type {string|null} */ (null),
+  renamingSectionId: /** @type {string|null} */ (null),
   playbackRate: 1,
   availableRates: [...DEFAULT_YOUTUBE_RATES],
   audioCueEnabled: false,
@@ -243,6 +260,15 @@ const els = {
   practiceRampEvery: /** @type {HTMLInputElement} */ ($('practice-ramp-every')),
   practiceRampStep: /** @type {HTMLSelectElement} */ ($('practice-ramp-step')),
   practiceRampMax: /** @type {HTMLSelectElement} */ ($('practice-ramp-max')),
+  loopSectionsDetails: /** @type {HTMLDetailsElement} */ ($('loop-sections-details')),
+  loopSectionsCount: $('loop-sections-count'),
+  loopSectionForm: /** @type {HTMLFormElement} */ ($('loop-section-form')),
+  loopSectionNameInput: /** @type {HTMLInputElement} */ ($('loop-section-name-input')),
+  loopSectionClaveSelect: /** @type {HTMLSelectElement} */ ($('loop-section-clave-select')),
+  saveLoopSectionBtn: /** @type {HTMLButtonElement} */ ($('save-loop-section-btn')),
+  exportSectionsBtn: /** @type {HTMLButtonElement} */ ($('export-sections-btn')),
+  importSectionsInput: /** @type {HTMLInputElement} */ ($('import-sections-input')),
+  loopSectionsList: $('loop-sections-list'),
   claveDirBadge: $('clave-dir-badge'),
   bpmReadout: $('bpm-readout'),
   phraseReadout: $('phrase-readout'),
@@ -260,6 +286,7 @@ const els = {
   audioCueVolume: /** @type {HTMLInputElement} */ ($('audio-cue-volume')),
   audioCueOffset: /** @type {HTMLInputElement} */ ($('audio-cue-offset')),
   audioCueOffsetOut: $('audio-cue-offset-out'),
+  tapperDetails: /** @type {HTMLDetailsElement} */ ($('tapper-details')),
   anchorCountBadge: $('anchor-count-badge'),
   tapDownbeatBtn: /** @type {HTMLButtonElement} */ ($('tap-downbeat-btn')),
   tapBridgeBtn: /** @type {HTMLButtonElement} */ ($('tap-bridge-btn')),
@@ -995,6 +1022,9 @@ async function loadSongByVid(vid, opts = {}) {
   state.lastFlagAPct = '';
   state.lastFlagBPct = '';
   state.lastRangeStyleKey = '';
+  state.loopSections = loadLoopSections(videoKey);
+  state.activeSectionId = null;
+  state.renamingSectionId = null;
   els.noteSubmitBtn.textContent = '加入筆記';
 
   els.songTitle.textContent = nextDoc.title;
@@ -1339,8 +1369,10 @@ function applyLoopNudge(which, deltaMs) {
   }
   cancelPracticeRest();
   state.doc.loop = next;
+  state.activeSectionId = null;
   renderLoopReadout();
   renderTimelineBar();
+  renderLoopSectionsList();
   void persistCurrentDoc();
   say(`已微調循環 ${label} 點至 ${formatTimeCentis(next[field])}。`);
 }
@@ -1385,8 +1417,10 @@ function snapLoopPointToAnchor(which) {
   }
   cancelPracticeRest();
   state.doc.loop = { ...state.doc.loop, [field]: clampedMs };
+  state.activeSectionId = null;
   renderLoopReadout();
   renderTimelineBar();
+  renderLoopSectionsList();
   void persistCurrentDoc();
   say(`已將循環 ${label} 點吸附至第 #${res.anchorIndex + 1} 錨點（${formatTimeCentis(clampedMs)}）。`);
 }
@@ -1410,9 +1444,11 @@ function commitLoopInput(which, inputEl, { restoreOnInvalid = false } = {}) {
     cancelPracticeRest();
     state.doc.loop = { ...state.doc.loop, [field]: null };
     state.loopEnabled = false;
+    state.activeSectionId = null;
     renderLoopReadout();
     renderTimelineBar();
     renderPracticeUi();
+    renderLoopSectionsList();
     void persistCurrentDoc();
     say(`已清除循環${which === 'a' ? '起點 A' : '終點 B'}。`);
     return;
@@ -1456,8 +1492,10 @@ function commitLoopInput(which, inputEl, { restoreOnInvalid = false } = {}) {
 
   cancelPracticeRest();
   state.doc.loop = { ...state.doc.loop, [field]: clampedMs };
+  state.activeSectionId = null;
   renderLoopReadout();
   renderTimelineBar();
+  renderLoopSectionsList();
   void persistCurrentDoc();
   say(`已將循環${which === 'a' ? '起點 A' : '終點 B'} 設為 ${formatted}${clampedMs !== parsed ? '（已夾緊至曲目長度）' : ''}。`);
 }
@@ -1492,10 +1530,12 @@ function applyLoopRange(aMs, bMs, message) {
   cancelPracticeRest();
   state.doc.loop = { aMs, bMs };
   state.loopEnabled = true;
+  state.activeSectionId = null;
   const { leadInMs, seekTargetMs } = getLoopStartTargetMs(aMs);
   renderLoopReadout();
   renderTimelineBar();
   renderPracticeUi();
+  renderLoopSectionsList();
   seekToMs(seekTargetMs, { internal: true });
   void persistCurrentDoc();
   if (message) {
@@ -1981,6 +2021,7 @@ function renderAllUi() {
   renderVisualizerMeta();
   renderLoopReadout();
   renderPracticeUi();
+  renderLoopSectionsList();
   renderIdentityUi();
   renderAnchorList();
   renderLayerFilterOptions();
@@ -1989,6 +2030,275 @@ function renderAllUi() {
   renderTimelineBar();
   invalidateClockDisplayCache();
   renderClockFrame(getCurrentTimeMs());
+}
+
+/* ---------------- 多組獨立循環區間書籤 ---------------- */
+
+function persistLoopSections() {
+  return saveLoopSections(state.videoKey, state.loopSections);
+}
+
+function formatClaveHintLabel(hint) {
+  if (hint === '3-2') return '3-2 Clave';
+  if (hint === '2-3') return '2-3 Clave';
+  if (hint === 'none') return '無 Clave';
+  return '';
+}
+
+function commitRenameSection(sectionId, rawNextName) {
+  const trimmed = rawNextName.replace(/[\r\n]+/g, ' ').trim();
+  if (!trimmed) {
+    say('區間名稱不可為空白。');
+    const activeInput = els.loopSectionsList.querySelector('.loop-section-rename-input');
+    if (activeInput instanceof HTMLInputElement) activeInput.focus();
+    return;
+  }
+  state.loopSections = renameLoopSection(state.loopSections, sectionId, trimmed);
+  state.renamingSectionId = null;
+  const saved = persistLoopSections();
+  renderLoopSectionsList();
+  const updated = state.loopSections.find((s) => s.id === sectionId);
+  const suffix = saved ? '' : '（儲存空間受限，僅本次保留）';
+  say(`已將區間改名為「${updated?.name || trimmed}」${suffix}。`);
+}
+
+function renderLoopSectionsList() {
+  const sections = state.loopSections;
+  els.loopSectionsCount.textContent = `${sections.length} 段`;
+
+  if (sections.length === 0) {
+    const empty = document.createElement('li');
+    empty.className = 'notes-empty';
+    empty.textContent = '尚未儲存循環區間。先用 A／B 設好區間，再按「存為區間 (S)」就能用數字鍵 1–9 快切！';
+    els.loopSectionsList.replaceChildren(empty);
+    return;
+  }
+
+  /** @type {HTMLInputElement | null} */
+  let renameInputToFocus = null;
+
+  const rows = sections.map((section, idx) => {
+    const li = document.createElement('li');
+    const isActive = state.activeSectionId === section.id;
+    li.className = `loop-section-row${isActive ? ' is-active' : ''}`;
+    li.dataset.sectionId = section.id;
+
+    const head = document.createElement('div');
+    head.className = 'loop-section-head';
+
+    const slot = document.createElement('span');
+    const hasHotkey = idx < 9;
+    slot.className = `section-slot-badge${hasHotkey ? '' : ' is-overflow'}`;
+    slot.textContent = hasHotkey ? String(idx + 1) : '—';
+    if (hasHotkey) {
+      slot.title = idx === 3 ? '快捷鍵 4（打拍區展開或少於 4 段時優先標過門）' : `快捷鍵 ${idx + 1}`;
+    }
+
+    head.append(slot);
+
+    if (state.renamingSectionId === section.id) {
+      const renameRow = document.createElement('div');
+      renameRow.className = 'loop-section-rename-row';
+
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'loop-section-rename-input';
+      input.maxLength = MAX_SECTION_NAME_LENGTH;
+      input.value = section.name;
+      input.setAttribute('aria-label', '輸入新的區間名稱');
+      input.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          // 防止中文輸入法（含 Safari keyCode 229 順序差異）選字 Enter 誤送出改名
+          if (ev.isComposing || ev.keyCode === 229) return;
+          commitRenameSection(section.id, input.value);
+        } else if (ev.key === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          state.renamingSectionId = null;
+          renderLoopSectionsList();
+        }
+      });
+
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'mini-btn mini-btn-primary';
+      saveBtn.textContent = '儲存';
+      saveBtn.addEventListener('click', () => commitRenameSection(section.id, input.value));
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'mini-btn';
+      cancelBtn.textContent = '取消';
+      cancelBtn.addEventListener('click', () => {
+        state.renamingSectionId = null;
+        renderLoopSectionsList();
+      });
+
+      renameRow.append(input, saveBtn, cancelBtn);
+      head.append(renameRow);
+      renameInputToFocus = input;
+    } else {
+      const nameEl = document.createElement('span');
+      nameEl.className = 'loop-section-name';
+      nameEl.textContent = section.name;
+      head.append(nameEl);
+    }
+
+    const meta = document.createElement('div');
+    meta.className = 'loop-section-meta';
+
+    const rangeEl = document.createElement('span');
+    rangeEl.className = 'meta-mono';
+    rangeEl.textContent = `${formatTimeMs(section.aMs)} → ${formatTimeMs(section.bMs)}`;
+
+    const speedEl = document.createElement('span');
+    speedEl.className = 'section-speed-pill';
+    speedEl.textContent = `${section.rate}×`;
+
+    meta.append(rangeEl, speedEl);
+
+    const claveLabel = formatClaveHintLabel(section.claveHint);
+    if (claveLabel) {
+      const claveEl = document.createElement('span');
+      const claveMod = section.claveHint === '3-2' ? '32' : section.claveHint === '2-3' ? '23' : 'none';
+      claveEl.className = `section-clave-pill section-clave-${claveMod}`;
+      claveEl.textContent = claveLabel;
+      meta.append(claveEl);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'loop-section-actions';
+
+    const applyBtn = document.createElement('button');
+    applyBtn.type = 'button';
+    applyBtn.className = 'mini-btn mini-btn-primary';
+    applyBtn.textContent = '套用循環';
+    applyBtn.addEventListener('click', () => activateLoopSection(idx));
+
+    const upBtn = document.createElement('button');
+    upBtn.type = 'button';
+    upBtn.className = 'mini-btn';
+    upBtn.textContent = '↑';
+    upBtn.disabled = idx === 0;
+    upBtn.setAttribute('aria-label', `上移「${section.name}」`);
+    upBtn.addEventListener('click', () => {
+      state.loopSections = moveLoopSection(state.loopSections, section.id, -1);
+      persistLoopSections();
+      renderLoopSectionsList();
+    });
+
+    const downBtn = document.createElement('button');
+    downBtn.type = 'button';
+    downBtn.className = 'mini-btn';
+    downBtn.textContent = '↓';
+    downBtn.disabled = idx === sections.length - 1;
+    downBtn.setAttribute('aria-label', `下移「${section.name}」`);
+    downBtn.addEventListener('click', () => {
+      state.loopSections = moveLoopSection(state.loopSections, section.id, 1);
+      persistLoopSections();
+      renderLoopSectionsList();
+    });
+
+    const renameBtn = document.createElement('button');
+    renameBtn.type = 'button';
+    renameBtn.className = 'mini-btn';
+    renameBtn.textContent = '改名';
+    renameBtn.addEventListener('click', () => {
+      state.renamingSectionId = section.id;
+      renderLoopSectionsList();
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'mini-btn';
+    delBtn.textContent = '刪除';
+    delBtn.addEventListener('click', () => {
+      state.loopSections = removeLoopSection(state.loopSections, section.id);
+      if (state.activeSectionId === section.id) state.activeSectionId = null;
+      if (state.renamingSectionId === section.id) state.renamingSectionId = null;
+      const saved = persistLoopSections();
+      renderLoopSectionsList();
+      say(`已刪除循環區間「${section.name}」${saved ? '' : '（儲存空間受限，僅本次生效）'}。`);
+    });
+
+    actions.append(applyBtn, upBtn, downBtn, renameBtn, delBtn);
+    li.append(head, meta, actions);
+    return li;
+  });
+
+  els.loopSectionsList.replaceChildren(...rows);
+  if (renameInputToFocus) {
+    renameInputToFocus.focus();
+    renameInputToFocus.select();
+  }
+}
+
+function activateLoopSection(index) {
+  const section = state.loopSections[index];
+  if (!section || !state.doc) return;
+  cancelPracticeRest();
+  state.completedReps = 0;
+  state.doc.loop = { aMs: section.aMs, bMs: section.bMs };
+  state.loopEnabled = true;
+  state.activeSectionId = section.id;
+
+  applySpeed(section.rate, false);
+  const { leadInMs, seekTargetMs } = getLoopStartTargetMs(section.aMs);
+
+  renderLoopReadout();
+  renderTimelineBar();
+  renderPracticeUi();
+  renderLoopSectionsList();
+  seekToMs(seekTargetMs, { internal: true });
+  void persistCurrentDoc();
+
+  const resolved = resolveAppliedSpeed(section.rate, state.mode, state.availableRates);
+  const snappedNote = resolved.snapped
+    ? `（YouTube 已對齊至 ${formatSpeedLabel(state.playbackRate)}，原存 ${section.rate}×）`
+    : (Math.abs(state.playbackRate - section.rate) >= 0.01
+      ? `（已對齊至 ${formatSpeedLabel(state.playbackRate)}，原存 ${section.rate}×）`
+      : '');
+  const leadNote = leadInMs > 0 ? `（含 ${(leadInMs / 1000).toFixed(1)}s 前導）` : '';
+  const claveText = formatClaveHintLabel(section.claveHint);
+  const claveNote = claveText ? ` · ${claveText}` : '';
+  say(`已切換至區間「${section.name}」：${formatTimeMs(section.aMs)} → ${formatTimeMs(section.bMs)}（${formatSpeedLabel(state.playbackRate)}${claveNote}）${leadNote}${snappedNote}`);
+}
+
+function saveCurrentLoopSection() {
+  const loop = state.doc?.loop;
+  if (!loop || loop.aMs === null || loop.bMs === null || loop.bMs <= loop.aMs) {
+    say('請先設定有效的 A-B 循環區間（終點 B 必須晚於起點 A），再存為書籤。');
+    return;
+  }
+  if (state.loopSections.length >= MAX_LOOP_SECTIONS) {
+    say(`每首曲目最多可存 ${MAX_LOOP_SECTIONS} 段循環區間，請先刪除不需要的區間。`);
+    return;
+  }
+  try {
+    const created = createLoopSection(
+      {
+        name: els.loopSectionNameInput.value,
+        aMs: loop.aMs,
+        bMs: loop.bMs,
+        rate: state.playbackRate,
+        claveHint: els.loopSectionClaveSelect.value,
+      },
+      state.loopSections.length,
+    );
+    state.loopSections = [...state.loopSections, created];
+    state.activeSectionId = created.id;
+    const saved = persistLoopSections();
+    els.loopSectionNameInput.value = '';
+    els.loopSectionsDetails.open = true;
+    renderLoopSectionsList();
+    const slotNum = state.loopSections.length;
+    const slotHint = slotNum <= 9 ? `（快捷鍵 ${slotNum}）` : '';
+    const storageHint = saved ? '' : '（瀏覽器儲存受限，僅本次保留）';
+    say(`已儲存區間「${created.name}」${slotHint}${storageHint}。`);
+  } catch (err) {
+    say(err instanceof Error ? err.message : '儲存循環區間失敗。');
+  }
 }
 
 /* ---------------- 錨點編輯操作 ---------------- */
@@ -2605,9 +2915,11 @@ function bindEvents() {
     const ms = getCurrentTimeMs();
     const bMs = state.doc.loop.bMs !== null && state.doc.loop.bMs > ms ? state.doc.loop.bMs : null;
     state.doc.loop = { aMs: ms, bMs };
+    state.activeSectionId = null;
     renderLoopReadout();
     renderTimelineBar();
     renderPracticeUi();
+    renderLoopSectionsList();
     void persistCurrentDoc();
     say(`已設循環起點 A：${formatTimeMs(ms)}`);
   });
@@ -2621,9 +2933,11 @@ function bindEvents() {
     }
     state.doc.loop = { aMs, bMs: ms };
     state.loopEnabled = true;
+    state.activeSectionId = null;
     renderLoopReadout();
     renderTimelineBar();
     renderPracticeUi();
+    renderLoopSectionsList();
     void persistCurrentDoc();
     say(`已設循環區間：${formatTimeMs(aMs)} → ${formatTimeMs(ms)}（循環已開啟）`);
   });
@@ -2659,9 +2973,11 @@ function bindEvents() {
     state.doc.loop = { aMs: null, bMs: null };
     state.loopEnabled = false;
     state.completedReps = 0;
+    state.activeSectionId = null;
     renderLoopReadout();
     renderTimelineBar();
     renderPracticeUi();
+    renderLoopSectionsList();
     void persistCurrentDoc();
     say('已清除 A-B 區間並重設練習計數。');
   });
@@ -2744,6 +3060,10 @@ function bindEvents() {
       if (didMove && state.doc?.loop?.[field] !== null) {
         didMove = false;
         cancelPracticeRest();
+        if (state.activeSectionId !== null) {
+          state.activeSectionId = null;
+          renderLoopSectionsList();
+        }
         void persistCurrentDoc();
         say(`已拖曳循環 ${label} 點至 ${formatTimeCentis(state.doc.loop[field])}。`);
       } else {
@@ -2874,10 +3194,64 @@ function bindEvents() {
     }
     cancelPracticeRest();
     state.doc.loop = { aMs: nextA, bMs: next.bMs };
+    state.activeSectionId = null;
     renderLoopReadout();
     renderTimelineBar();
+    renderLoopSectionsList();
     void persistCurrentDoc();
     say(`已將循環終點 B 往後擴展 1 句（8 拍）至 ${formatTimeCentis(next.bMs)}。`);
+  });
+
+  // 多組獨立循環區間書籤：儲存、JSON 匯出與非破壞性匯入
+  els.loopSectionNameInput.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      // 中文／日文輸入法選字時（含 Safari keyCode 229）不觸發送出
+      if (ev.isComposing || ev.keyCode === 229) return;
+      els.loopSectionForm.requestSubmit();
+    }
+  });
+  els.loopSectionForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    saveCurrentLoopSection();
+  });
+  els.exportSectionsBtn.addEventListener('click', () => {
+    if (state.loopSections.length === 0) {
+      say('目前沒有可匯出的循環區間。');
+      return;
+    }
+    const safeVid = (state.doc?.vid || 'track').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'track';
+    const json = exportLoopSectionsJson(state.videoKey, state.doc?.title || '', state.loopSections);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `clavepad-sections-${safeVid}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    say(`已匯出 ${state.loopSections.length} 段循環區間 JSON。`);
+  });
+  els.importSectionsInput.addEventListener('change', async () => {
+    const file = els.importSectionsInput.files?.[0];
+    els.importSectionsInput.value = '';
+    if (!file) return;
+    try {
+      const parsed = importLoopSectionsJson(await file.text());
+      const merged = mergeLoopSections(state.loopSections, parsed.sections);
+      state.loopSections = merged.sections;
+      const saved = persistLoopSections();
+      els.loopSectionsDetails.open = true;
+      renderLoopSectionsList();
+      const notes = [];
+      if (merged.skippedDuplicates > 0) notes.push(`略過重複 ${merged.skippedDuplicates} 段`);
+      if (merged.skippedLimit > 0) notes.push(`達上限略過 ${merged.skippedLimit} 段`);
+      if (parsed.videoKey && parsed.videoKey !== state.videoKey) notes.push('來源為不同曲目，已保留並合併');
+      if (!saved) notes.push('儲存空間受限，僅本次保留');
+      const tail = notes.length > 0 ? `（${notes.join('、')}）` : '';
+      say(`已匯入並合併 ${merged.added} 段循環區間${tail}。`);
+    } catch (err) {
+      say(err instanceof Error ? err.message : '匯入循環區間失敗。');
+    }
   });
 
   // 教學濾鏡
@@ -3329,7 +3703,7 @@ function bindEvents() {
   // 全域快捷鍵（輸入框內停用）
   document.addEventListener('keydown', (ev) => {
     if (ev.isComposing) return;
-    if (ev.key === 'Escape' && !els.shareDialog.open && !els.timelinePopover.hidden) {
+    if (ev.key === 'Escape' && !els.shareDialog.open && !els.supportDialog.open && !els.timelinePopover.hidden) {
       closeTimelinePopover(true);
       return;
     }
@@ -3362,8 +3736,20 @@ function bindEvents() {
       stampInstantNote('conga');
     } else if (key === 't' && !ev.repeat) {
       tapDownbeat();
-    } else if (key === '4' && !ev.repeat) {
-      tapBridgeFour();
+    } else if (key === 's' && !ev.repeat) {
+      saveCurrentLoopSection();
+    } else if (/^[1-9]$/.test(ev.key) && !ev.repeat) {
+      // 打拍區展開或區間少於 4 段時保留鍵 4 標記過門，其餘數字鍵快切循環區間
+      const decision = resolveNumberHotkeyAction({
+        key: ev.key,
+        tapperOpen: els.tapperDetails?.open ?? false,
+        sectionsCount: state.loopSections.length,
+      });
+      if (decision.action === 'tap-bridge') {
+        tapBridgeFour();
+      } else if (decision.action === 'select-section') {
+        activateLoopSection(decision.index);
+      }
     } else if (ev.key === '[' && !ev.repeat) {
       els.prevPhraseBtn.click();
     } else if (ev.shiftKey && (ev.key === '<' || ev.code === 'Comma')) {

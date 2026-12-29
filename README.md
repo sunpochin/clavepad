@@ -24,6 +24,7 @@ ClavePad is intentionally **subtractive and zero-backend**:
 - **Fine-Grained Playback Speed Control**: Local media supports a native `0.25×–2.00×` slider (`0.05×` steps, `preservesPitch = true`) unlocking the `0.85× / 0.90×` Salsa sweet spot, with `Shift+,` / `Shift+.` stepping and `0` to reset to `1.00×`; YouTube mode honestly reports discrete snapped playback rates (`src/speed-control.js`).
 - **Precision A-B Loop Trimming**: Draggable scrubber flags (`±1s` / `±0.1s` nudge buttons, arrow keys `±1s` / `Shift ±50ms` / `Alt ±5s`), IME-safe `m:ss.cc` inputs, snap-to-downbeat-anchor (filtered to actual media duration), and `+1 phrase` (8-beat) expansion (`src/loop-trim.js`).
 - **Practice Automation**: Hands-free A-B loop training with fixed (`0.5/1/2s`) or local-BPM-scaled Salsa lead-in (`2/4` beats), inter-loop rest countdown, target rep counter/auto-stop, and engine-aware speed ramping (`src/practice-automation.js`).
+- **Saved Loop Sections & `1–9` Hotkeys**: Save multiple independent A-B loop bookmarks per song (`name`, range, playback speed, optional Clave hint) in `localStorage` without altering the `v: 1` share schema, press `S` to save and `1–9` to jump (keeping `4` reserved for 4-beat bridge flips while the tapper is open or fewer than 4 sections exist), with IME-safe inline rename, reordering, and JSON export/non-destructive merge (`src/loop-sections.js`).
 
 ---
 

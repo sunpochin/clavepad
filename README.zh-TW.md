@@ -18,6 +18,7 @@
 - **雙引擎播放**：遇到 YouTube 限制嵌入（例如 Error 150 / 101）或有廣告干擾時，一鍵改選本機 MP3 / MP4 音檔，照樣套用同一份共筆，還能真正用 `0.85×` 慢速跟無縫 A-B 循環。
 - **細緻播放速度滑桿與快捷鍵**：本機音檔可用滑桿或 `Shift+,`／`Shift+.` 每 `0.05×` 微調（`0.25×`–`2.00×`），特別補齊 Salsa 最實用的 `0.85×／0.90×` 黃金練耳區間且慢放不變調；按 `0` 鍵一鍵回到原速 `1.00×`。若在 YouTube 播放遇到固定檔位限制，畫面也會誠實顯示實際貼齊的速度，不騙人。
 - **貼身循環陪練（自動練習設定）**：就像請了一個不會累的小幫手——可以設定重播前先「退 4 拍」聽前一段 `5-6-7-8` 再穩穩接進第 1 拍、每遍之間停 1–5 秒回想剛剛的 `3-2`／`2-3`、每練滿 N 遍自動升速回原速，或是練滿指定次數自動暫停，不用一直跑去按螢幕！
+- **多組循環書籤與 `1–9` 快切**：把前奏、過門翻邊（`2-3`／`3-2`）與副歌各自存成書籤（按 `S`），之後按鍵盤 `1–9` 就能一秒跳回那一段的範圍與速度對照聽；打拍區展開或書籤還不到 4 段時，按 `4` 還是會優先標 4 拍過門。
 
 ## 為什麼獨立 Repo（不與 Dance Stamp 硬綁）
 
@@ -93,6 +94,13 @@
   - 純函式計算固定毫秒（`0.5 / 1 / 2s`）與依 A 點當地 `localBpm` 換算的 Salsa `2 / 4` 拍前導緩衝（`computeLoopStartMs` 夾緊 `>= 0`）。
   - 自動升速依引擎區分：`local` 模式連續累加並四捨五入至小數點 2 位（夾緊 `min(2.0, rampMaxRate)`）；`youtube` 模式改選排序後嚴格大於目前速度且 `<= rampMaxRate` 的最小離散檔位，避免 `+0.05×` 被 IFrame API 彈回卡死，並統一透過 `applySpeed(nextRate, false)` 同步滑桿、`<output>`、`requestedRate`、`playbackRate`、`smoothClock` 與 `#speed-note`。
   - 休息倒數採單一 `restTimerId` 並於手動暫停、手動跳轉、本機 `seeking`、手動調整循環起終點（`applyLoopNudge`／`snapLoopPointToAnchor`／`commitLoopInput`／拖曳旗子／`+1句`）、清除／關閉循環、切歌、切換本機檔、試聽拍型及 `pagehide` 時統一呼叫 `cancelPracticeRest()`，杜絕過期計時器幽靈續播；休息期間手動按播放／Space 或觸發播放器 `play`／`PLAYING` 事件則改經 `resumeFromPracticeRest()` 回到含前導起點並更新冷卻時間，避免重複計數同一遍；針對 YouTube iframe 暫停拖曳不發出 `seeking` 的限制，另以 `shouldCancelRestOnPausedDrift()` 偵測偏移 `>= 500ms`（前 `400ms` 含高倍速停穩緩衝）自動取消休息。
+
+### 8. 多組獨立循環區間書籤與 `1–9` 快切（`src/loop-sections.js`）
+- **白話說（小朋友也懂）**：一首 Salsa 歌常常有好幾段想反覆聽（像前奏 `2-3`、過門翻邊變 `3-2`、副歌動作）。先把 A-B 循環調好後按 `S` 存成書籤（還能取名字、順便記下速度跟 Clave 方向），以後按鍵盤 `1–9` 就能一秒切過去對照聽；如果打開打拍區或書籤還不到 4 段，按 `4` 還是會優先幫你標 4 拍過門。
+- **技術實作與取捨（不更動 `v: 1` Schema）**：
+  - 每首曲目獨立以 `clavepad-loop-sections-v1:<videoKey>` 存在瀏覽器 `localStorage`（上限 30 段、單檔匯入上限 256 KiB），**完全不改動** `src/share-codec.js` 的 `v: 1` 分享格式；`loadLoopSections()`／`saveLoopSections()` 在 `try` 區塊內延後解析 `globalThis.localStorage`，避免隱私瀏覽阻擋時 `SecurityError` 從預設參數逃逸。
+  - 內建原型污染與循環參照防護（拒絕 `__proto__`／`constructor`／`prototype`）、純函式 CRUD 與 `↑↓` 排序、IME 安全 `Enter`（`isComposing || keyCode === 229`）行內改名，所有動態文字一律以 `textContent` 渲染；非破壞性 JSON 匯入在 `await file.text()` 前先鎖定 `targetVideoKey`，避免讀檔期間切歌導致書籤誤存至新曲目。
+  - 數字鍵裁決抽成純函式 `resolveNumberHotkeyAction()` 以利單元測試；套用書籤統一串接 `applySpeed(section.rate, false)`、`cancelPracticeRest()`、重設 `completedReps` 與 `getLoopStartTargetMs()` 前導緩衝，並在任何手動調整 A-B 循環時清除作用中書籤高亮，避免顯示過期狀態。
 
 ## 本地開發與測試
 

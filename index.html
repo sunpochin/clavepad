@@ -339,6 +339,42 @@
               <p class="hint-inline">YouTube 自動升速會跳至下一個可用倍速檔位；需要 +0.05× 細調請改選本機音檔。</p>
             </div>
           </details>
+
+          <!-- 多組獨立循環區間書籤（預設收合，不改動共筆分享 v1 格式） -->
+          <details id="loop-sections-details" class="loop-sections-panel">
+            <summary class="loop-sections-summary">
+              <span class="loop-sections-summary-title">已存循環區間（1–9 快切）</span>
+              <span id="loop-sections-count" class="meta-mono">0 段</span>
+            </summary>
+
+            <div class="loop-sections-body">
+              <form id="loop-section-form" class="loop-section-form">
+                <label class="visually-hidden" for="loop-section-name-input">區間名稱</label>
+                <input id="loop-section-name-input" type="text" maxlength="60" placeholder="區間名稱（例：過門翻邊 2-3→3-2）">
+                <label class="visually-hidden" for="loop-section-clave-select">Clave 方向提示</label>
+                <select id="loop-section-clave-select" aria-label="Clave 方向提示">
+                  <option value="">不標 Clave</option>
+                  <option value="3-2">3-2 Clave</option>
+                  <option value="2-3">2-3 Clave</option>
+                  <option value="none">無 Clave</option>
+                </select>
+                <button type="submit" id="save-loop-section-btn" class="btn btn-primary">存為區間 (S)</button>
+              </form>
+
+              <div class="loop-sections-toolbar">
+                <span class="hint-inline">僅存於本機瀏覽器，不影響共筆分享連結。</span>
+                <div class="loop-sections-io">
+                  <button type="button" id="export-sections-btn" class="btn btn-subtle">匯出 .json</button>
+                  <label class="btn btn-subtle file-label" for="import-sections-input">
+                    匯入 .json
+                    <input id="import-sections-input" type="file" accept=".json,application/json" hidden>
+                  </label>
+                </div>
+              </div>
+
+              <ol id="loop-sections-list" class="loop-sections-list" aria-label="已存循環區間列表"></ol>
+            </div>
+          </details>
         </section>
 
         <!-- 減法重音視覺化層 -->
@@ -526,7 +562,7 @@
     <!-- 快捷鍵與隱私說明 -->
     <footer class="site-footer shell-inline">
       <p class="footer-shortcuts">
-        快捷鍵：<kbd>Space</kbd> 播／停 · <kbd>P</kbd> 按住偷看盲聽 · <kbd>A</kbd>／<kbd>B</kbd> 設區間 · <kbd>L</kbd> 循環 · <kbd>Shift+,</kbd>／<kbd>Shift+.</kbd> 調速 · <kbd>0</kbd> 還原 1× · <kbd>N</kbd> 抓時間記筆記 · <kbd>C</kbd> 秒標 Conga · <kbd>T</kbd> 點第 1 拍 · <kbd>4</kbd> 標 4 拍過門
+        快捷鍵：<kbd>Space</kbd> 播／停 · <kbd>P</kbd> 按住偷看盲聽 · <kbd>A</kbd>／<kbd>B</kbd> 設區間 · <kbd>L</kbd> 循環 · <kbd>S</kbd> 存循環區間 · <kbd>1–9</kbd> 切區間（打拍區展開或少於 4 段時 <kbd>4</kbd> 優先標過門） · <kbd>Shift+,</kbd>／<kbd>Shift+.</kbd> 調速 · <kbd>0</kbd> 還原 1× · <kbd>N</kbd> 抓時間記筆記 · <kbd>C</kbd> 秒標 Conga · <kbd>T</kbd> 點第 1 拍 · <kbd>4</kbd> 標 4 拍過門
       </p>
       <p class="footer-meta">
         零後端、免帳號：筆記僅存於你的瀏覽器。嵌入播放使用 YouTube API Services，使用即代表同意
