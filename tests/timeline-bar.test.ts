@@ -139,6 +139,85 @@ describe('buildTimelineModel', () => {
     expect(buildTimelineModel({ loop: { aMs: 5_000, bMs: null } }, 30_000).loop).toBeNull();
   });
 
+  test('小數毫秒四捨五入後若相等則視為無效區間，且越界 A-B loop 比例夾緊於 [0, 1]', () => {
+    expect(buildTimelineModel({ loop: { aMs: 1000.4, bMs: 1000.45 } }, 30_000).loop).toBeNull();
+
+    const model = buildTimelineModel(
+      {
+        loop: { aMs: 20_000, bMs: 50_000 },
+        layers: [
+          {
+            id: 'teacher-default',
+            role: 'teacher',
+            author: '老師',
+            notes: [{ id: 'f1', startMs: 1000.4, endMs: 1000.45, tag: 'conga', text: '極短小數區間' }],
+          },
+        ],
+      },
+      30_000,
+    );
+    expect(model.loop).toEqual({
+      aMs: 20_000,
+      bMs: 50_000,
+      aPct: 20_000 / 30_000,
+      bPct: 1,
+    });
+    expect(model.markers[0].startMs).toBe(1000);
+    expect(model.markers[0].endMs).toBeNull();
+    expect(model.markers[0].endPct).toBeNull();
+  });
+
+  test('單一錨點遇到異常 fallbackBpm 或空／異常陣列時不產生 NaN 或除以 0', () => {
+    const singleInvalid = buildTimelineModel(
+      { fallbackBpm: 0, anchors: [{ ms: 5_000, beats: 8, clave: '3-2' }], layers: [] },
+      40_000,
+    );
+    expect(singleInvalid.segments).toHaveLength(1);
+    expect(Number.isFinite(singleInvalid.segments[0].endMs)).toBe(true);
+    expect(singleInvalid.segments[0].endMs).toBeGreaterThan(5_000);
+    expect(singleInvalid.segments[0].widthPct).toBeGreaterThan(0);
+
+    const malformed = buildTimelineModel(
+      { anchors: /** @type {any} */ ([null, { ms: -1 }, { ms: NaN }]), layers: /** @type {any} */ ([null, { id: 'x', notes: 'bad' }]) },
+      0,
+    );
+    expect(malformed.totalDurationMs).toBe(MIN_TIMELINE_DURATION_MS);
+    expect(malformed.segments).toEqual([]);
+    expect(malformed.markers).toEqual([]);
+  });
+
+  test('不同圖層出現相同 note.id 時仍保留各自 layerId 並穩定排序', () => {
+    const doc = {
+      anchors: [],
+      layers: [
+        {
+          id: 'student-b',
+          role: 'student',
+          author: '小華',
+          notes: [{ id: 'dup', startMs: 10_000, tag: 'tip', text: 'B' }],
+        },
+        {
+          id: 'student-a',
+          role: 'student',
+          author: '小明',
+          notes: [{ id: 'dup', startMs: 10_000, tag: 'tip', text: 'A' }],
+        },
+        {
+          id: 'teacher-default',
+          role: 'teacher',
+          author: '老師',
+          notes: [{ id: 'dup', startMs: 10_000, tag: 'conga', text: 'T' }],
+        },
+      ],
+    };
+    const model = buildTimelineModel(doc, 60_000);
+    expect(model.markers.map((m) => `${m.layerId}:${m.id}`)).toEqual([
+      'teacher-default:dup',
+      'student-a:dup',
+      'student-b:dup',
+    ]);
+  });
+
   test('正確區分老師與學生筆記、套用圖層與標籤篩選，並確定性地堆疊近距離圓點', () => {
     const doc = {
       anchors: [],
@@ -221,6 +300,12 @@ describe('resolveNoteLoopRange', () => {
       aMs: 12_000,
       bMs: 19_500,
     });
+  });
+
+  test('小數 endMs 四捨五入後若等於 startMs，退回單點規則保證 bMs > aMs', () => {
+    const res = resolveNoteLoopRange({ startMs: 1000.4, endMs: 1000.45 }, doc, 60_000);
+    expect(res).toEqual({ aMs: 1000, bMs: 9000 });
+    expect(res.bMs).toBeGreaterThan(res.aMs);
   });
 
   test('單點筆記落在樂句內時採用所屬樂句起迄', () => {

@@ -623,6 +623,7 @@
   .mini-timeline-wrap {
     display: grid;
     gap: 0.4rem;
+    min-inline-size: 0;
   }
 
   .mini-timeline-head {
@@ -705,6 +706,15 @@
     user-select: none;
   }
 
+  /* 多軌筆記時依軌道數撐開條高，避免圓點點擊熱區上下互疊或溢出框線 */
+  .mini-timeline-bar[data-lanes="2"] {
+    min-block-size: 58px;
+  }
+
+  .mini-timeline-bar[data-lanes="3"] {
+    min-block-size: 78px;
+  }
+
   .mini-timeline-bar:hover {
     border-color: var(--ink-secondary);
   }
@@ -763,7 +773,7 @@
     font-size: 0.65rem;
     font-weight: 800;
     line-height: 1;
-    padding: 2px 3px;
+    padding: 1px 2px;
     color: var(--accent-conga);
     background: rgba(255, 253, 248, 0.85);
     border-end-end-radius: 3px;
@@ -797,12 +807,12 @@
     background: var(--accent-student);
   }
 
-  /* 全寬容器搭配 translateX(pct * 100%)，確保 60fps 播放針留在 GPU 合成層不觸發版面重算 */
+  /* 全寬容器搭配直接寫入 translateX(pct%)，確保 60fps 播放針留在 GPU 合成層且避免自訂變數連鎖樣式重算 */
   .timeline-playhead {
     position: absolute;
     inset: 0;
     z-index: 3;
-    transform: translateX(calc(var(--playhead-pct, 0) * 100%));
+    transform: translateX(0);
     will-change: transform;
   }
 
@@ -886,7 +896,21 @@
       min-block-size: 60px;
     }
 
+    /* 觸控圓點為 44px 熱區，2/3 軌時拉高軌道避免彼此遮擋與上下溢出 */
+    .mini-timeline-bar[data-lanes="2"] {
+      min-block-size: 92px;
+    }
+
+    .mini-timeline-bar[data-lanes="3"] {
+      min-block-size: 136px;
+    }
+
     .timeline-marker {
+      min-inline-size: 44px;
+      min-block-size: 44px;
+    }
+
+    #timeline-popover-close {
       min-inline-size: 44px;
       min-block-size: 44px;
     }
@@ -895,6 +919,7 @@
   .timeline-popover {
     display: grid;
     gap: 0.45rem;
+    min-inline-size: 0;
     padding: 0.65rem 0.8rem;
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-md);
@@ -921,13 +946,17 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.4rem;
+    min-inline-size: 0;
   }
 
   .timeline-popover-meta {
+    flex: 1 1 auto;
+    min-inline-size: 0;
     font-family: var(--font-mono);
     font-size: 0.78rem;
     font-weight: 700;
     color: var(--ink-secondary);
+    overflow-wrap: anywhere;
   }
 
   .timeline-popover-text {

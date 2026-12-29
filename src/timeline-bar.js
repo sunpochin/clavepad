@@ -281,17 +281,19 @@ export function buildTimelineModel(doc, totalDurationMs, options = {}) {
     Number.isFinite(rawLoop.aMs) &&
     typeof rawLoop.bMs === 'number' &&
     Number.isFinite(rawLoop.bMs) &&
-    rawLoop.aMs >= 0 &&
-    rawLoop.bMs > rawLoop.aMs
+    rawLoop.aMs >= 0
   ) {
     const aMs = Math.round(rawLoop.aMs);
     const bMs = Math.round(rawLoop.bMs);
-    loop = {
-      aMs,
-      bMs,
-      aPct: msToTimelinePct(aMs, safeDuration),
-      bPct: msToTimelinePct(bMs, safeDuration),
-    };
+    // 必須在四捨五入成整數毫秒後再驗證 bMs > aMs，避免如 1000.4 / 1000.45 產生零寬循環區間
+    if (bMs > aMs) {
+      loop = {
+        aMs,
+        bMs,
+        aPct: msToTimelinePct(aMs, safeDuration),
+        bPct: msToTimelinePct(bMs, safeDuration),
+      };
+    }
   }
 
   /** @type {Array<Omit<TimelineMarker, 'lane'>>} */
@@ -315,7 +317,9 @@ export function buildTimelineModel(doc, totalDurationMs, options = {}) {
 
         const startMs = Math.round(startRaw);
         const endRaw = Number(note.endMs);
-        const endMs = Number.isFinite(endRaw) && endRaw > startMs ? Math.round(endRaw) : null;
+        // 同理先取整再檢查 endMs > startMs，防止小數毫秒被捨入成單點區間
+        const roundedEnd = Number.isFinite(endRaw) ? Math.round(endRaw) : NaN;
+        const endMs = Number.isFinite(roundedEnd) && roundedEnd > startMs ? roundedEnd : null;
         const tagLabel = TAG_LABELS[tag] || tag;
         const rangeSuffix = endMs !== null ? ` 至 ${formatTimeMs(endMs)}` : '';
 
@@ -336,11 +340,11 @@ export function buildTimelineModel(doc, totalDurationMs, options = {}) {
     }
   }
 
-  // 固定排序（時間 → 老師優先於學生 → ID），確保重新繪製時軌道配置穩定不跳動
+  // 固定排序（時間 → 老師優先於學生 → ID → 圖層 ID），確保重新繪製與跨圖層撞號時軌道配置穩定不跳動
   rawMarkers.sort((a, b) => {
     if (a.startMs !== b.startMs) return a.startMs - b.startMs;
     if (a.role !== b.role) return a.role === 'teacher' ? -1 : 1;
-    return a.id.localeCompare(b.id);
+    return a.id.localeCompare(b.id) || a.layerId.localeCompare(b.layerId);
   });
 
   const laneLastPct = new Array(maxLanes).fill(-Infinity);
@@ -394,8 +398,10 @@ export function resolveNoteLoopRange(note, doc, totalDurationMs) {
   const startMs = Number.isFinite(rawStart) && rawStart >= 0 ? Math.round(rawStart) : 0;
 
   const rawEnd = Number(note?.endMs);
-  if (Number.isFinite(rawEnd) && rawEnd > startMs) {
-    return { aMs: startMs, bMs: Math.round(rawEnd) };
+  // 必須在取整後檢查 endMs > startMs，避免小數輸入（如 1000.4 與 1000.45）回傳無效的零長循環
+  const roundedEnd = Number.isFinite(rawEnd) ? Math.round(rawEnd) : NaN;
+  if (Number.isFinite(roundedEnd) && roundedEnd > startMs) {
+    return { aMs: startMs, bMs: roundedEnd };
   }
 
   const safeDuration = typeof totalDurationMs === 'number' && Number.isFinite(totalDurationMs) && totalDurationMs > 0
