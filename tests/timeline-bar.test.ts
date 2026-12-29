@@ -282,6 +282,71 @@ describe('buildTimelineModel', () => {
     });
     expect(studentConga.markers.map((m) => m.id)).toEqual(['s2', 's3']);
   });
+
+  test('依動態 minSpacingPct 決定是否分道，並對異常與越界值做夾緊保護', () => {
+    const doc = {
+      anchors: [],
+      layers: [
+        {
+          id: 'teacher-default',
+          role: 'teacher',
+          author: '老師',
+          notes: [
+            { id: 'n1', startMs: 10_000, tag: 'conga', text: '第一點' },
+            { id: 'n2', startMs: 13_000, tag: 'clave', text: '第二點（距離 3%）' },
+          ],
+        },
+      ],
+    };
+
+    // 預設 0.025（2.5%）：10_000 與 13_000 相距 3% >= 2.5%，留在同一軌 lane 0
+    const defaultModel = buildTimelineModel(doc, 100_000);
+    expect(defaultModel.markers.map((m) => m.lane)).toEqual([0, 0]);
+    expect(defaultModel.laneCount).toBe(1);
+
+    // 窄螢幕觸控熱區 44 / 320 ≈ 0.1375：3% < 13.75%，拆到 lane 0 與 lane 1
+    const narrowTouchModel = buildTimelineModel(doc, 100_000, { minSpacingPct: 44 / 320 });
+    expect(narrowTouchModel.markers.map((m) => m.lane)).toEqual([0, 1]);
+    expect(narrowTouchModel.laneCount).toBe(2);
+
+    // 極小／極大與無效值保護（夾緊於 [0.005, 0.5]；無效值退回 0.025）
+    const clampedHighDoc = {
+      anchors: [],
+      layers: [
+        {
+          id: 'teacher-default',
+          role: 'teacher',
+          author: '老師',
+          notes: [
+            { id: 'h1', startMs: 10_000, tag: 'conga', text: 'A' },
+            { id: 'h2', startMs: 65_000, tag: 'clave', text: 'B（距離 55%）' },
+          ],
+        },
+      ],
+    };
+    // 傳入 0.9 會被夾緊至 0.5，55% >= 50% 因此維持在 lane 0
+    expect(buildTimelineModel(clampedHighDoc, 100_000, { minSpacingPct: 0.9 }).markers.map((m) => m.lane)).toEqual([0, 0]);
+    // 傳入 0.001 會被夾緊至 0.005；兩點相距 0.4% < 0.5% 仍須分道
+    const clampedLowDoc = {
+      anchors: [],
+      layers: [
+        {
+          id: 'teacher-default',
+          role: 'teacher',
+          author: '老師',
+          notes: [
+            { id: 'l1', startMs: 10_000, tag: 'conga', text: 'A' },
+            { id: 'l2', startMs: 10_400, tag: 'clave', text: 'B（距離 0.4%）' },
+          ],
+        },
+      ],
+    };
+    expect(buildTimelineModel(clampedLowDoc, 100_000, { minSpacingPct: 0.001 }).markers.map((m) => m.lane)).toEqual([0, 1]);
+    // 非法值（NaN / 0 / 負數）退回預設 0.025
+    expect(buildTimelineModel(doc, 100_000, { minSpacingPct: NaN }).markers.map((m) => m.lane)).toEqual([0, 0]);
+    expect(buildTimelineModel(doc, 100_000, { minSpacingPct: 0 }).markers.map((m) => m.lane)).toEqual([0, 0]);
+    expect(buildTimelineModel(doc, 100_000, { minSpacingPct: -0.5 }).markers.map((m) => m.lane)).toEqual([0, 0]);
+  });
 });
 
 describe('resolveNoteLoopRange', () => {

@@ -11,6 +11,10 @@ export const DEFAULT_POINT_NOTE_LOOP_MS = 8_000;
 /** 兩個筆記圓點水平距離小於此比例時，自動分配到不同垂直軌道避免互疊 */
 export const DEFAULT_CLUSTER_GAP_PCT = 0.025;
 
+/** 動態圓點最小間距比例下限與上限（避免過小導致無感分道，或過大導致整條時間軸擠爆） */
+export const MIN_MARKER_SPACING_PCT = 0.005;
+export const MAX_MARKER_SPACING_PCT = 0.5;
+
 /** 預設垂直軌道上限，兼顧精簡條高與多則筆記同時標註的可讀性 */
 export const DEFAULT_MAX_LANES = 3;
 
@@ -66,6 +70,7 @@ const TAG_LABELS = {
  * @typedef {Object} TimelineModelOptions
  * @property {string} [layerFilter]
  * @property {string} [tagFilter]
+ * @property {number} [minSpacingPct]
  * @property {number} [clusterGapPct]
  * @property {number} [maxLanes]
  */
@@ -245,8 +250,10 @@ export function buildTimelineModel(doc, totalDurationMs, options = {}) {
 
   const layerFilter = options.layerFilter || 'all';
   const tagFilter = options.tagFilter || 'all';
-  const clusterGapPct = typeof options.clusterGapPct === 'number' && Number.isFinite(options.clusterGapPct) && options.clusterGapPct > 0
-    ? options.clusterGapPct
+  // 優先採用動態熱區計算出的 minSpacingPct；未傳入時相容既有 clusterGapPct，再退回預設值 0.025
+  const rawSpacingPct = options.minSpacingPct !== undefined ? options.minSpacingPct : options.clusterGapPct;
+  const minSpacingPct = typeof rawSpacingPct === 'number' && Number.isFinite(rawSpacingPct) && rawSpacingPct > 0
+    ? Math.min(MAX_MARKER_SPACING_PCT, Math.max(MIN_MARKER_SPACING_PCT, rawSpacingPct))
     : DEFAULT_CLUSTER_GAP_PCT;
   const maxLanes = typeof options.maxLanes === 'number' && Number.isInteger(options.maxLanes) && options.maxLanes >= 1
     ? options.maxLanes
@@ -354,7 +361,7 @@ export function buildTimelineModel(doc, totalDurationMs, options = {}) {
   const markers = rawMarkers.map((item) => {
     let chosenLane = -1;
     for (let lane = 0; lane < maxLanes; lane++) {
-      if (item.startPct - laneLastPct[lane] >= clusterGapPct) {
+      if (item.startPct - laneLastPct[lane] >= minSpacingPct) {
         chosenLane = lane;
         break;
       }
