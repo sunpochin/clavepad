@@ -207,6 +207,7 @@ describe('Manifest V3 安全邊界與建置產物驗證', () => {
     expect(result.permissions).toEqual(['storage']);
     expect(manifest.host_permissions).toBeUndefined();
     expect(JSON.stringify(manifest)).not.toContain('<all_urls>');
+    expect(result.referencedFiles).toContain('audio-eq.js');
     expect(result.referencedFiles).toContain('content.js');
     expect(result.referencedFiles).toContain('beat-engine.js');
     expect(result.referencedFiles).toContain('share-codec.js');
@@ -222,26 +223,29 @@ describe('Manifest V3 安全邊界與建置產物驗證', () => {
     ).toThrow();
   });
 
-  test('extension/content.js 禁止使用 innerHTML 與動態執行 API', async () => {
-    const rawCode = await readFile(path.join(ROOT, 'extension', 'content.js'), 'utf8');
-    // 僅移除註解後再檢查實際程式碼，避免解釋安全決策的繁中註解造成誤報
-    const code = rawCode.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
-    expect(code).not.toMatch(/\binnerHTML\b/);
-    expect(code).not.toMatch(/\bouterHTML\b/);
-    expect(code).not.toMatch(/\binsertAdjacentHTML\b/);
-    expect(code).not.toMatch(/\bdocument\.write\b/);
-    expect(code).not.toMatch(/\beval\s*\(/);
-    expect(code).not.toMatch(/\bnew\s+Function\b/);
+  test('extension/content.js 與 audio-eq.js 禁止使用 innerHTML 與動態執行 API', async () => {
+    for (const fileName of ['content.js', 'audio-eq.js']) {
+      const rawCode = await readFile(path.join(ROOT, 'extension', fileName), 'utf8');
+      // 僅移除註解後再檢查實際程式碼，避免解釋安全決策的繁中註解造成誤報
+      const code = rawCode.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+      expect(code).not.toMatch(/\binnerHTML\b/);
+      expect(code).not.toMatch(/\bouterHTML\b/);
+      expect(code).not.toMatch(/\binsertAdjacentHTML\b/);
+      expect(code).not.toMatch(/\bdocument\.write\b/);
+      expect(code).not.toMatch(/\beval\s*\(/);
+      expect(code).not.toMatch(/\bnew\s+Function\b/);
+    }
   });
 
   test('buildExtension 產出完整且與 src/ 完全一致的套件目錄', async () => {
     const tmpOut = await mkdtemp(path.join(os.tmpdir(), 'clavepad-ext-test-'));
     try {
       const built = await buildExtension({ outDir: tmpOut, quiet: true });
-      expect(built.totalFiles).toBe(7);
+      expect(built.totalFiles).toBe(8);
 
       const expectedFiles = [
         'manifest.json',
+        'audio-eq.js',
         'bridge.js',
         'content.js',
         'overlay.css',
@@ -537,8 +541,63 @@ describe('PR #19 審查問題回歸測試', () => {
       Object.defineProperty(globalThis, name, { value: val, configurable: true, writable: true });
     };
 
+    interface RecordedGain {
+      gain: {
+        value: number;
+        cancelScheduledValues: () => void;
+        setValueAtTime: (val: number) => void;
+        linearRampToValueAtTime: (val: number) => void;
+      };
+      connect: () => void;
+    }
+
+    class FakeAudioContext {
+      static instances: FakeAudioContext[] = [];
+      state = 'running';
+      currentTime = 0.5;
+      closeCalls = 0;
+      sourceCalls = 0;
+      gainNodes: RecordedGain[] = [];
+      destination = { connect() {} };
+
+      constructor() {
+        FakeAudioContext.instances.push(this);
+      }
+      createMediaElementSource() {
+        this.sourceCalls += 1;
+        return { connect() {} };
+      }
+      createBiquadFilter() {
+        return { type: 'lowpass', frequency: { value: 0 }, Q: { value: 0 }, connect() {} };
+      }
+      createGain(): RecordedGain {
+        const node: RecordedGain = {
+          gain: {
+            value: 1,
+            cancelScheduledValues() {},
+            setValueAtTime(val: number) {
+              node.gain.value = val;
+            },
+            linearRampToValueAtTime(val: number) {
+              node.gain.value = val;
+            },
+          },
+          connect() {},
+        };
+        this.gainNodes.push(node);
+        return node;
+      }
+      async resume() {
+        this.state = 'running';
+      }
+      async close() {
+        this.closeCalls += 1;
+      }
+    }
+
     try {
       setGlobal('__clavepadOverlayBooted', undefined);
+      setGlobal('AudioContext', FakeAudioContext);
       setGlobal('Node', FakeNode);
       setGlobal('document', fakeDocument);
       setGlobal('window', fakeWindow);
@@ -580,12 +639,33 @@ describe('PR #19 審查問題回歸測試', () => {
 
       const contentUrl = `${pathToFileURL(path.join(ROOT, 'extension', 'content.js')).href}?case=${Date.now()}`;
       await import(contentUrl);
+      // 動態載入多個 ESM 模組會跨 macrotask，等待 host 實際掛載後再斷言，避免微任務未完就進入 finally
+      for (let i = 0; i < 40 && fakeDocEl.children.length === 0; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
       await flush(30);
 
       const host = fakeDocEl.children[0] as FakeElement;
       const root = host.shadowRoot!;
       const findBtn = (match: string) => root.findAll((el) => el.tagName === 'BUTTON' && el.textContent.includes(match))[0];
       const findEl = (cls: string) => root.findAll((el) => el.classList.contains(cls))[0];
+
+      // 0) EQ 預設為原音對照且採懶載入，未點擊前不建立 AudioContext
+      expect(findBtn('原音').attrs['aria-pressed']).toBe('true');
+      expect(findBtn('鼓 & Bass').attrs['aria-pressed']).toBe('false');
+      expect(FakeAudioContext.instances).toHaveLength(0);
+
+      // 點擊 Low-Pass 後才接管 <video>（不觸發 chrome.storage.local.set）
+      findBtn('鼓 & Bass').click();
+      await flush(15);
+      expect(FakeAudioContext.instances).toHaveLength(1);
+      const audioCtx = FakeAudioContext.instances[0];
+      expect(audioCtx.sourceCalls).toBe(1);
+      expect(findBtn('鼓 & Bass').attrs['aria-pressed']).toBe('true');
+      expect(findEl('cp-eq-readout').textContent).toContain('260Hz');
+      expect(findEl('cp-status').textContent).toContain('鼓 & Bass');
+      expect(audioCtx.gainNodes[1].gain.value).toBe(1);
+      expect(setCalls).toHaveLength(0);
 
       // 2) MAX_ANCHORS 上限：影片 A 已有 200 個錨點，於新時間點打 T 與 4 都不得寫入
       fakeVideo.currentTime = 250;
@@ -614,9 +694,14 @@ describe('PR #19 審查問題回歸測試', () => {
       await flush(10);
       expect(setCalls).toHaveLength(0);
 
-      // 完成影片 B 讀取後，才能編輯並存到影片 B 鍵名
+      // 完成影片 B 讀取後，確認切歌已將 EQ 退回原音且未關閉 AudioContext
       deferredGet!.resolve({ [formatStorageKey(vidB)]: storageData[formatStorageKey(vidB)] });
       await flush(20);
+      expect(findBtn('原音').attrs['aria-pressed']).toBe('true');
+      expect(audioCtx.gainNodes[0].gain.value).toBe(1);
+      expect(audioCtx.gainNodes[1].gain.value).toBe(0);
+      expect(audioCtx.gainNodes[2].gain.value).toBe(0);
+      expect(audioCtx.closeCalls).toBe(0);
       claveTypeBtn.click();
       await flush(10);
       expect(setCalls).toHaveLength(1);
@@ -692,6 +777,54 @@ describe('PR #19 審查問題回歸測試', () => {
       expect(findEl('cp-notes-list').hidden).toBe(true);
       expect(findEl('cp-note-banner').hidden).toBe(true);
       expect(importInput.value).toBe('');
+
+      // 5) 收合徽章 EQ 顯示、E 鍵隔離與離開 /watch 時切回原音（不呼叫 audioCtx.close()）
+      findBtn('鼓 & Bass').click();
+      await flush(15);
+      expect(audioCtx.gainNodes[1].gain.value).toBe(1);
+
+      findBtn('收合').click();
+      const badge = findEl('cp-badge-toggle');
+      expect(badge.classList.contains('is-eq-active')).toBe(true);
+      expect(badge.children[1] instanceof FakeElement ? badge.children[1].textContent : '').toContain('低頻EQ');
+
+      emitMap(winListeners, 'keydown', { key: 'e', ctrlKey: false, metaKey: false, altKey: false, repeat: false });
+      await flush(10);
+      expect(findBtn('鼓 & Bass').attrs['aria-pressed']).toBe('true');
+
+      badge.click();
+      emitMap(winListeners, 'keydown', { key: 'e', ctrlKey: false, metaKey: false, altKey: false, repeat: false });
+      await flush(10);
+      expect(findBtn('高頻打擊').attrs['aria-pressed']).toBe('true');
+      expect(findEl('cp-eq-readout').textContent).toContain('1800Hz');
+
+      const fakeInput = new FakeElement('input');
+      emitMap(winListeners, 'keydown', {
+        key: 'e',
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        repeat: false,
+        composedPath: () => [fakeInput],
+      });
+      await flush(10);
+      expect(findBtn('高頻打擊').attrs['aria-pressed']).toBe('true');
+
+      emitMap(winListeners, 'keydown', { key: 'e', ctrlKey: false, metaKey: false, altKey: false, repeat: false });
+      await flush(10);
+      expect(findBtn('原音').attrs['aria-pressed']).toBe('true');
+
+      findBtn('高頻打擊').click();
+      await flush(10);
+      expect(audioCtx.gainNodes[2].gain.value).toBe(1);
+
+      fakeWindow.location.href = 'https://www.youtube.com/';
+      emitMap(docListeners, 'yt-navigate-finish');
+      await flush(15);
+      expect(audioCtx.gainNodes[0].gain.value).toBe(1);
+      expect(audioCtx.gainNodes[1].gain.value).toBe(0);
+      expect(audioCtx.gainNodes[2].gain.value).toBe(0);
+      expect(audioCtx.closeCalls).toBe(0);
     } finally {
       for (const [name, desc] of savedGlobals.entries()) {
         if (desc === undefined) delete (globalThis as any)[name];

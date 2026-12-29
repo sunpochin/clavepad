@@ -10,7 +10,7 @@ const DEFAULT_OUT = path.join(ROOT, 'dist-extension');
 const ALLOWED_MATCH_ORIGIN = 'https://www.youtube.com/*';
 const ALLOWED_PERMISSIONS = new Set(['storage']);
 
-const EXTENSION_STATIC_FILES = ['manifest.json', 'bridge.js', 'content.js', 'overlay.css'];
+const EXTENSION_STATIC_FILES = ['manifest.json', 'audio-eq.js', 'bridge.js', 'content.js', 'overlay.css'];
 const SHARED_CORE_FILES = ['beat-engine.js', 'share-codec.js'];
 
 export interface ManifestValidationResult {
