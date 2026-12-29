@@ -10,6 +10,7 @@
     "build": "bun run scripts/build.ts",
     "build:ext": "bun run scripts/build-extension.ts",
     "deploy:cf": "bun run build && npx -y wrangler deploy",
+    "check:catalog": "bun run scripts/validate-catalog.ts",
     "test": "bun test"
   }
 }

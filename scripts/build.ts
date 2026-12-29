@@ -56,6 +56,11 @@ async function build() {
   totalFiles += srcStats.count;
   totalBytes += srcStats.bytes;
 
+  // 同源打包 CC0 靜態曲譜庫，維持既有 connect-src 'self' CSP 不必放寬
+  const catalogStats = await copyDir(path.join(ROOT, 'catalog'), path.join(DIST, 'catalog'));
+  totalFiles += catalogStats.count;
+  totalBytes += catalogStats.bytes;
+
   // _headers 由 Cloudflare Workers Static Assets / Pages 自動解析套用至靜態回應
   const headersPath = path.join(DIST, '_headers');
   await writeFile(headersPath, HEADERS_CONTENT, 'utf8');

@@ -1,0 +1,76 @@
+{
+  "v": 1,
+  "vid": "HEv0iBz4Xlc",
+  "title": "CALLE VAPOR - NOCHECITA",
+  "claveType": "son",
+  "fallbackBpm": 168,
+  "loop": {
+    "aMs": 12000,
+    "bMs": 28000
+  },
+  "anchors": [
+    {
+      "ms": 12000,
+      "beats": 8,
+      "clave": "2-3"
+    },
+    {
+      "ms": 14857,
+      "beats": 8,
+      "clave": "2-3"
+    },
+    {
+      "ms": 17714,
+      "beats": 8,
+      "clave": "2-3"
+    },
+    {
+      "ms": 20571,
+      "beats": 8,
+      "clave": "2-3"
+    }
+  ],
+  "layers": [
+    {
+      "id": "teacher-default",
+      "role": "teacher",
+      "author": "社群範本",
+      "notes": [
+        {
+          "id": "cv-t1",
+          "startMs": 12000,
+          "endMs": 20571,
+          "tag": "conga",
+          "text": "[社群範本][示範範本] 先開「Conga」濾鏡只聽 4/4& 與 8/8& 的 pa-pa 雙擊，不要管主唱跟銅管。"
+        },
+        {
+          "id": "cv-t2",
+          "startMs": 17714,
+          "endMs": 23428,
+          "tag": "clave",
+          "text": "[社群範本][示範範本] 切換「Son Clave」並開啟盲聽毛玻璃，試著聽出 2-3 的第 5 擊再掀開對答案。"
+        },
+        {
+          "id": "cv-t3",
+          "startMs": 23428,
+          "endMs": 28000,
+          "tag": "move",
+          "text": "[社群範本][示範範本] 這段 8 拍適合練 basic + crossbody lead，先點右下角「循環這段」慢慢聽。"
+        }
+      ]
+    },
+    {
+      "id": "student-peer-demo",
+      "role": "student",
+      "author": "示範同學",
+      "notes": [
+        {
+          "id": "cv-s1",
+          "startMs": 14857,
+          "tag": "tip",
+          "text": "[社群範本][示範範本] 老師這段 20 秒我開 0.75× 聽起來最清楚，建議先按「設 A-B 循環」。"
+        }
+      ]
+    }
+  ]
+}

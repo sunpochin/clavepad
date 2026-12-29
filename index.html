@@ -97,6 +97,15 @@
             </div>
           </div>
 
+          <!-- 社群 CC0 節拍底圖自動提示（預設隱藏，絕不直接覆蓋本機筆記） -->
+          <div id="catalog-banner" class="catalog-banner" role="region" aria-label="社群節拍底圖提示" hidden>
+            <p id="catalog-banner-text" class="catalog-banner-text"></p>
+            <div class="catalog-banner-actions">
+              <button type="button" id="catalog-load-btn" class="btn btn-primary">預覽／疊加載入</button>
+              <button type="button" id="catalog-dismiss-btn" class="btn btn-ghost">先不用</button>
+            </div>
+          </div>
+
           <div class="media-stage" id="media-stage">
             <div id="yt-player-mount" class="yt-mount"></div>
             <video id="local-media-player" class="local-media" controls playsinline preload="metadata" hidden></video>
