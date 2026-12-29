@@ -8,6 +8,7 @@ import {
   computeNextRampRate,
   evaluateLoopBoundary,
   formatPracticeBadge,
+  resolvePostRestSeekGuard,
   shouldCancelRestOnPausedDrift,
 } from '../src/practice-automation.js';
 
@@ -296,5 +297,131 @@ describe('shouldCancelRestOnPausedDrift', () => {
     expect(shouldCancelRestOnPausedDrift(10_000, Number.POSITIVE_INFINITY)).toBe(false);
     expect(shouldCancelRestOnPausedDrift(Number.NEGATIVE_INFINITY, 10_000)).toBe(false);
     expect(shouldCancelRestOnPausedDrift(undefined as unknown as number, 10_000)).toBe(false);
+  });
+});
+
+describe('resolvePostRestSeekGuard', () => {
+  test('守衛未啟用時直接放行且不需清除', () => {
+    expect(resolvePostRestSeekGuard({
+      targetMs: Number.NaN,
+      untilPerfMs: 0,
+      reportedMs: 20_000,
+      nowPerf: 1_000,
+    })).toEqual({ skipSync: false, clearGuard: false });
+
+    expect(resolvePostRestSeekGuard({
+      targetMs: 10_000,
+      untilPerfMs: 0,
+      reportedMs: 20_000,
+      nowPerf: 1_000,
+    })).toEqual({ skipSync: false, clearGuard: false });
+  });
+
+  test('守衛期間忽略遠離起點的舊 B 點與非有限時間戳，抵達目標（含 target=0）後立即放行並清除', () => {
+    expect(resolvePostRestSeekGuard({
+      targetMs: 10_000,
+      untilPerfMs: 3_500,
+      reportedMs: 20_000,
+      nowPerf: 1_800,
+    })).toEqual({ skipSync: true, clearGuard: false });
+
+    // 短循環（例如 10000 -> 10800）在預設 500ms 容差內仍能擋住舊 B 點
+    expect(resolvePostRestSeekGuard({
+      targetMs: 10_000,
+      untilPerfMs: 3_500,
+      reportedMs: 10_800,
+      nowPerf: 1_800,
+    })).toEqual({ skipSync: true, clearGuard: false });
+
+    expect(resolvePostRestSeekGuard({
+      targetMs: 10_000,
+      untilPerfMs: 3_500,
+      reportedMs: 10_501,
+      nowPerf: 1_800,
+    })).toEqual({ skipSync: true, clearGuard: false });
+
+    // 非有限時間戳在期限內不可誤當作 0 覆蓋時鐘
+    expect(resolvePostRestSeekGuard({
+      targetMs: 10_000,
+      untilPerfMs: 3_500,
+      reportedMs: Number.NaN,
+      nowPerf: 1_800,
+    })).toEqual({ skipSync: true, clearGuard: false });
+
+    expect(resolvePostRestSeekGuard({
+      targetMs: 10_000,
+      untilPerfMs: 3_500,
+      reportedMs: Number.POSITIVE_INFINITY,
+      nowPerf: 1_800,
+    })).toEqual({ skipSync: true, clearGuard: false });
+
+    // 抵達目標容差範圍（含等於邊界）即清除並允許同步
+    expect(resolvePostRestSeekGuard({
+      targetMs: 10_000,
+      untilPerfMs: 3_500,
+      reportedMs: 10_500,
+      nowPerf: 1_800,
+    })).toEqual({ skipSync: false, clearGuard: true });
+
+    expect(resolvePostRestSeekGuard({
+      targetMs: 10_000,
+      untilPerfMs: 3_500,
+      reportedMs: 9_500,
+      nowPerf: 1_800,
+    })).toEqual({ skipSync: false, clearGuard: true });
+
+    // 前導夾緊到 0ms 時仍正常生效
+    expect(resolvePostRestSeekGuard({
+      targetMs: 0,
+      untilPerfMs: 3_500,
+      reportedMs: 8_000,
+      nowPerf: 1_200,
+    })).toEqual({ skipSync: true, clearGuard: false });
+
+    expect(resolvePostRestSeekGuard({
+      targetMs: 0,
+      untilPerfMs: 3_500,
+      reportedMs: 120,
+      nowPerf: 1_200,
+    })).toEqual({ skipSync: false, clearGuard: true });
+  });
+
+  test('超過守衛期限、nowPerf 無效或自訂／無效容差時安全放行', () => {
+    expect(resolvePostRestSeekGuard({
+      targetMs: 10_000,
+      untilPerfMs: 3_500,
+      reportedMs: 20_000,
+      nowPerf: 3_500,
+    })).toEqual({ skipSync: false, clearGuard: true });
+
+    expect(resolvePostRestSeekGuard({
+      targetMs: 10_000,
+      untilPerfMs: 3_500,
+      reportedMs: 20_000,
+      nowPerf: 4_000,
+    })).toEqual({ skipSync: false, clearGuard: true });
+
+    expect(resolvePostRestSeekGuard({
+      targetMs: 10_000,
+      untilPerfMs: 3_500,
+      reportedMs: 20_000,
+      nowPerf: Number.NaN,
+    })).toEqual({ skipSync: false, clearGuard: true });
+
+    expect(resolvePostRestSeekGuard({
+      targetMs: 10_000,
+      untilPerfMs: 3_500,
+      reportedMs: 10_250,
+      nowPerf: 1_800,
+      toleranceMs: 200,
+    })).toEqual({ skipSync: true, clearGuard: false });
+
+    expect(resolvePostRestSeekGuard({
+      targetMs: 10_000,
+      untilPerfMs: 3_500,
+      reportedMs: 10_499,
+      nowPerf: 1_800,
+      toleranceMs: -1,
+    })).toEqual({ skipSync: false, clearGuard: true });
   });
 });

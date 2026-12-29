@@ -216,3 +216,37 @@ export function shouldCancelRestOnPausedDrift(pausedAtMs, currentMs, thresholdMs
   const safeThreshold = Number.isFinite(thresholdMs) && thresholdMs >= 0 ? thresholdMs : 500;
   return Math.abs(currentMs - pausedAtMs) >= safeThreshold;
 }
+
+/**
+ * 判斷休息恢復後（YouTube 內部 seek 回循環起點）的播放器回報時間是否仍為 seek 完成前的舊位置。
+ * YouTube IFrame API 在 seekTo 緩衝期間常回報原本的 B 點或非有限值；
+ * 若立即餵給 smoothClock.sync()，會在緩衝超過冷卻時間後重複觸發同一個循環邊界。
+ * @param {{
+ *   targetMs: number,
+ *   untilPerfMs: number,
+ *   reportedMs: number,
+ *   nowPerf: number,
+ *   toleranceMs?: number,
+ * }} params
+ * @returns {{ skipSync: boolean, clearGuard: boolean }}
+ */
+export function resolvePostRestSeekGuard({
+  targetMs,
+  untilPerfMs,
+  reportedMs,
+  nowPerf,
+  toleranceMs = 500,
+}) {
+  if (!Number.isFinite(targetMs) || !Number.isFinite(untilPerfMs) || untilPerfMs <= 0) {
+    return { skipSync: false, clearGuard: false };
+  }
+  // 超過守衛期限或時鐘值異常時一律放行並清除，避免播放時鐘永遠卡在起點
+  if (!Number.isFinite(nowPerf) || nowPerf >= untilPerfMs) {
+    return { skipSync: false, clearGuard: true };
+  }
+  const safeTolerance = Number.isFinite(toleranceMs) && toleranceMs >= 0 ? toleranceMs : 500;
+  if (Number.isFinite(reportedMs) && Math.abs(reportedMs - targetMs) <= safeTolerance) {
+    return { skipSync: false, clearGuard: true };
+  }
+  return { skipSync: true, clearGuard: false };
+}
