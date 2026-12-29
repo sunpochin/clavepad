@@ -199,3 +199,20 @@ export function formatPracticeBadge({
   }
   return '';
 }
+
+/**
+ * 判斷休息暫停期間的播放器時間偏移是否已達手動拖動門檻。
+ * YouTube IFrame API 在暫停拖曳進度條時不會發出 seeking 事件，
+ * 因此需比對暫停基準時間與目前回報時間；若任一值非有限數值則安全回傳 false，避免誤取消休息。
+ * @param {number} pausedAtMs
+ * @param {number} currentMs
+ * @param {number} [thresholdMs=500]
+ * @returns {boolean}
+ */
+export function shouldCancelRestOnPausedDrift(pausedAtMs, currentMs, thresholdMs = 500) {
+  if (!Number.isFinite(pausedAtMs) || !Number.isFinite(currentMs)) {
+    return false;
+  }
+  const safeThreshold = Number.isFinite(thresholdMs) && thresholdMs >= 0 ? thresholdMs : 500;
+  return Math.abs(currentMs - pausedAtMs) >= safeThreshold;
+}

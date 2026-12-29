@@ -26,6 +26,7 @@ import {
   computeLoopStartMs,
   evaluateLoopBoundary,
   formatPracticeBadge,
+  shouldCancelRestOnPausedDrift,
 } from './practice-automation.js';
 import {
   decodeSharePayload,
@@ -64,6 +65,8 @@ import {
   stepSpeed,
 } from './speed-control.js';
 
+const REST_PAUSE_GRACE_MS = 400;
+const REST_DRIFT_THRESHOLD_MS = 500;
 const TAG_LABELS = { conga: 'Conga', clave: 'Clave', move: '動作', break: '斷拍', tip: '提醒' };
 const FILTER_LEGENDS = {
   '1-5': '只看 1 & 5：抓每個 8 拍的重起點（◆ 第 1 拍 / 第 5 拍），適合剛入門建立身體脈動。',
@@ -154,6 +157,8 @@ const state = {
   restEndPerfMs: 0,
   restSeekTargetMs: 0,
   restPendingRate: /** @type {number|null} */ (null),
+  restPausedAtMs: NaN,
+  restStartedPerfMs: 0,
 };
 
 const els = {
@@ -398,6 +403,17 @@ function clearPracticeRestState() {
   state.restEndPerfMs = 0;
   state.restSeekTargetMs = 0;
   state.restPendingRate = null;
+  state.restPausedAtMs = NaN;
+  state.restStartedPerfMs = 0;
+}
+
+function getActiveRestDriftThresholdMs(perfNow = performance.now()) {
+  const restElapsedMs = perfNow - state.restStartedPerfMs;
+  if (restElapsedMs < REST_PAUSE_GRACE_MS) {
+    // 剛呼叫 pauseVideo() 時 YouTube 高倍速仍可能短暫滑行，緩衝期內放寬門檻避免誤取消
+    return Math.max(800, Math.round(state.playbackRate * 500));
+  }
+  return REST_DRIFT_THRESHOLD_MS;
 }
 
 function cancelPracticeRest(reason = '') {
@@ -407,31 +423,48 @@ function cancelPracticeRest(reason = '') {
   if (reason) say(reason);
 }
 
-function finishPracticeRest() {
-  if (!state.restTimerId && !state.restEndPerfMs) return;
-  const targetMs = state.restSeekTargetMs;
+/**
+ * 結束休息倒數並回到含前導起點（及套用待升速倍速）。
+ * 手動於休息期間按播放時也必須走此路徑，避免播放頭停在 B 點並在冷卻後重複計數同一邊界。
+ * @param {{ triggerPlay?: boolean, message?: string }} [options]
+ * @returns {boolean} 是否已實際執行內部 seek 回循環起點
+ */
+function resumeFromPracticeRest({ triggerPlay = true, message = '' } = {}) {
+  if (!state.restTimerId && !state.restEndPerfMs) return false;
+  const pendingSeekTargetMs = state.restSeekTargetMs;
   const pendingRate = state.restPendingRate;
-  // 先清空狀態再 seek 與 play，防止播放器觸發的 play 事件誤判為使用者手動打斷休息
+  // 先清空狀態再套速、seek 與 play，防止播放器觸發的 play / PLAYING / seeking 事件誤判為手動打斷休息
   clearPracticeRestState();
   if (!state.loopEnabled) {
     renderPracticeUi();
-    return;
+    if (message) say(message);
+    return false;
   }
   if (pendingRate !== null) {
     applySpeed(pendingRate, false);
   }
   state.lastLoopJumpAt = performance.now();
-  seekToMs(targetMs, { internal: true });
-  resumeActivePlayer();
+  seekToMs(pendingSeekTargetMs, { internal: true });
+  if (triggerPlay) {
+    resumeActivePlayer();
+  }
   renderPracticeUi();
+  if (message) say(message);
+  return true;
 }
 
-function startPracticeRest({ restMs, seekTargetMs, pendingRate }) {
+function finishPracticeRest() {
+  resumeFromPracticeRest({ triggerPlay: true });
+}
+
+function startPracticeRest({ restMs, seekTargetMs, pendingRate, pausedAtMs = NaN }) {
   clearPracticeRestState();
   pauseActivePlayer();
   state.restSeekTargetMs = seekTargetMs;
   state.restPendingRate = pendingRate;
-  state.restEndPerfMs = performance.now() + restMs;
+  state.restPausedAtMs = Number.isFinite(pausedAtMs) ? pausedAtMs : NaN;
+  state.restStartedPerfMs = performance.now();
+  state.restEndPerfMs = state.restStartedPerfMs + restMs;
   state.restTimerId = window.setTimeout(() => {
     finishPracticeRest();
   }, restMs);
@@ -483,27 +516,67 @@ function renderPracticeUi(perfNow = performance.now()) {
   renderPracticeSummaryMeta();
 }
 
+function formatManualRestResumeMessage(pendingRate) {
+  const nextRep = state.completedReps + 1;
+  return pendingRate !== null
+    ? `已略過剩餘休息，升速至 ${pendingRate}× 並從起點開始第 ${nextRep} 遍。`
+    : `已略過剩餘休息，從起點開始第 ${nextRep} 遍。`;
+}
+
 function togglePlayPause() {
   cueEngine.unlock();
-  if (state.restTimerId) {
-    cancelPracticeRest('已取消休息倒數，恢復手動控制。');
-  }
   if (state.mode === 'local') {
     if (els.localPlayer.paused) {
+      if (state.restTimerId) {
+        const resumedLoop = resumeFromPracticeRest({
+          triggerPlay: true,
+          message: formatManualRestResumeMessage(state.restPendingRate),
+        });
+        if (!resumedLoop) {
+          void els.localPlayer.play().catch(() => say('瀏覽器阻擋自動播放，請再點一次播放鍵。'));
+        }
+        return;
+      }
       void els.localPlayer.play().catch(() => say('瀏覽器阻擋自動播放，請再點一次播放鍵。'));
     } else {
+      if (state.restTimerId) {
+        cancelPracticeRest('已取消休息倒數，恢復手動控制。');
+      }
       els.localPlayer.pause();
     }
     return;
   }
   if (!state.ytReady || !state.ytPlayer) {
+    if (state.restTimerId) {
+      cancelPracticeRest('已取消休息倒數，恢復手動控制。');
+    }
     say('YouTube 播放器仍在載入中，或此影片無法嵌入；也可先改用本機音檔。');
     return;
   }
   const ytState = state.ytPlayer.getPlayerState?.();
   if (ytState === 1) {
+    if (state.restTimerId) {
+      cancelPracticeRest('已取消休息倒數，恢復手動控制。');
+    }
     state.ytPlayer.pauseVideo();
   } else {
+    if (state.restTimerId) {
+      const rawYtSec = state.ytPlayer.getCurrentTime?.();
+      const reportedMs = typeof rawYtSec === 'number' && Number.isFinite(rawYtSec) ? rawYtSec * 1000 : NaN;
+      if (shouldCancelRestOnPausedDrift(state.restPausedAtMs, reportedMs, getActiveRestDriftThresholdMs())) {
+        cancelPracticeRest('偵測到手動拖動進度條，已取消休息倒數。');
+        state.ytPlayer.playVideo();
+        return;
+      }
+      const resumedLoop = resumeFromPracticeRest({
+        triggerPlay: true,
+        message: formatManualRestResumeMessage(state.restPendingRate),
+      });
+      if (!resumedLoop) {
+        state.ytPlayer.playVideo();
+      }
+      return;
+    }
     state.ytPlayer.playVideo();
   }
 }
@@ -639,13 +712,28 @@ async function mountYouTubeVideo(vid, useStandardHost = false) {
         // YT.PlayerState: 1=PLAYING, 2=PAUSED, 3=BUFFERING, 0=ENDED
         const nowPerf = performance.now();
         if (ev.data === 1) {
+          const rawYtSec = ev.target.getCurrentTime?.();
+          const tMs = typeof rawYtSec === 'number' && Number.isFinite(rawYtSec) ? rawYtSec * 1000 : NaN;
+          let redirectedToLoopStart = false;
           if (state.restTimerId) {
-            cancelPracticeRest('已手動恢復播放，取消休息倒數。');
+            if (shouldCancelRestOnPausedDrift(state.restPausedAtMs, tMs, getActiveRestDriftThresholdMs(nowPerf))) {
+              cancelPracticeRest('偵測到手動拖動進度條，已取消休息倒數。');
+            } else {
+              redirectedToLoopStart = resumeFromPracticeRest({
+                triggerPlay: false,
+                message: formatManualRestResumeMessage(state.restPendingRate),
+              });
+            }
           }
           state.isPlaying = true;
-          const tMs = (ev.target.getCurrentTime?.() || 0) * 1000;
-          smoothClock.sync(tMs, nowPerf, state.playbackRate);
-          smoothClock.setPlaying(true, nowPerf, state.playbackRate);
+          if (redirectedToLoopStart) {
+            // seekToMs 已將 smoothClock 重設至起點，避免立刻被緩衝前的舊 getCurrentTime() 覆蓋回 B 點
+            smoothClock.setPlaying(true, nowPerf, state.playbackRate);
+          } else {
+            const safeMs = Number.isFinite(tMs) ? tMs : 0;
+            smoothClock.sync(safeMs, nowPerf, state.playbackRate);
+            smoothClock.setPlaying(true, nowPerf, state.playbackRate);
+          }
           stopPatternPreview();
         } else {
           state.isPlaying = false;
@@ -2025,14 +2113,18 @@ function startLoop() {
   if (state.rafId) return;
   const tick = (perfNow) => {
     let timeMs = 0;
+    let ytReportedMs = NaN;
     if (state.mode === 'local') {
       timeMs = Math.round((els.localPlayer.currentTime || 0) * 1000);
     } else if (state.ytReady && state.ytPlayer?.getCurrentTime) {
-      const reportedMs = (state.ytPlayer.getCurrentTime() || 0) * 1000;
-      if (state.isPlaying) {
-        timeMs = Math.round(smoothClock.sync(reportedMs, perfNow, state.playbackRate));
-      } else {
-        timeMs = Math.round(reportedMs);
+      const rawYtSec = state.ytPlayer.getCurrentTime();
+      if (typeof rawYtSec === 'number' && Number.isFinite(rawYtSec)) {
+        ytReportedMs = rawYtSec * 1000;
+        if (state.isPlaying) {
+          timeMs = Math.round(smoothClock.sync(ytReportedMs, perfNow, state.playbackRate));
+        } else {
+          timeMs = Math.round(ytReportedMs);
+        }
       }
     }
 
@@ -2073,6 +2165,7 @@ function startLoop() {
           restMs: decision.restMs,
           seekTargetMs: decision.seekTargetMs,
           pendingRate: decision.rateChanged ? decision.nextRate : null,
+          pausedAtMs: state.mode === 'youtube' && Number.isFinite(ytReportedMs) ? ytReportedMs : loop.bMs,
         });
       } else {
         if (decision.rateChanged) {
@@ -2082,6 +2175,18 @@ function startLoop() {
         seekToMs(decision.seekTargetMs, { internal: true });
         timeMs = decision.seekTargetMs;
         renderPracticeUi(perfNow);
+      }
+    }
+
+    // YouTube iframe 暫停拖曳進度條不會通知主頁面 seeking 事件，改以回報時間偏移偵測；
+    // 預留 400ms 讓 pauseVideo() 停穩並更新基準，避免剛暫停的滑行誤判為手動拖動。
+    if (state.restTimerId && state.mode === 'youtube' && !state.isPlaying && Number.isFinite(ytReportedMs)) {
+      const restElapsedMs = perfNow - state.restStartedPerfMs;
+      const driftThresholdMs = getActiveRestDriftThresholdMs(perfNow);
+      if (shouldCancelRestOnPausedDrift(state.restPausedAtMs, ytReportedMs, driftThresholdMs)) {
+        cancelPracticeRest('偵測到手動拖動進度條，已取消休息倒數。');
+      } else if (restElapsedMs < REST_PAUSE_GRACE_MS) {
+        state.restPausedAtMs = ytReportedMs;
       }
     }
 
@@ -2311,7 +2416,10 @@ function bindEvents() {
   els.localPlayer.addEventListener('play', () => {
     if (state.mode !== 'local') return;
     if (state.restTimerId) {
-      cancelPracticeRest('已手動恢復播放，取消休息倒數。');
+      resumeFromPracticeRest({
+        triggerPlay: false,
+        message: formatManualRestResumeMessage(state.restPendingRate),
+      });
     }
     stopPatternPreview();
     state.isPlaying = true;

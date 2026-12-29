@@ -8,6 +8,7 @@ import {
   computeNextRampRate,
   evaluateLoopBoundary,
   formatPracticeBadge,
+  shouldCancelRestOnPausedDrift,
 } from '../src/practice-automation.js';
 
 describe('DEFAULT_PRACTICE_CONFIG', () => {
@@ -267,5 +268,33 @@ describe('formatPracticeBadge', () => {
       restingRemainingMs: 1800,
       loopEnabled: true,
     })).toBe('休息 1.8s → 第 5 遍');
+  });
+});
+
+describe('shouldCancelRestOnPausedDrift', () => {
+  test('前後偏移未達門檻時不取消，達門檻（含等於）時回傳 true', () => {
+    expect(shouldCancelRestOnPausedDrift(10_000, 10_000)).toBe(false);
+    expect(shouldCancelRestOnPausedDrift(10_000, 10_499)).toBe(false);
+    expect(shouldCancelRestOnPausedDrift(10_000, 9_501)).toBe(false);
+    expect(shouldCancelRestOnPausedDrift(10_000, 10_500)).toBe(true);
+    expect(shouldCancelRestOnPausedDrift(10_000, 9_500)).toBe(true);
+    expect(shouldCancelRestOnPausedDrift(10_000, 14_000)).toBe(true);
+    expect(shouldCancelRestOnPausedDrift(10_000, 2_000)).toBe(true);
+  });
+
+  test('支援自訂門檻且非有限數值時安全回傳 false', () => {
+    expect(shouldCancelRestOnPausedDrift(10_000, 10_250, 250)).toBe(true);
+    expect(shouldCancelRestOnPausedDrift(10_000, 10_249, 250)).toBe(false);
+    expect(shouldCancelRestOnPausedDrift(10_000, 10_600, 800)).toBe(false);
+    expect(shouldCancelRestOnPausedDrift(10_000, 10_000, 0)).toBe(true);
+    // 無效門檻退回預設 500ms
+    expect(shouldCancelRestOnPausedDrift(10_000, 10_499, -10)).toBe(false);
+    expect(shouldCancelRestOnPausedDrift(10_000, 10_500, Number.NaN)).toBe(true);
+    // 非有限時間值不可誤觸發取消
+    expect(shouldCancelRestOnPausedDrift(Number.NaN, 10_000)).toBe(false);
+    expect(shouldCancelRestOnPausedDrift(10_000, Number.NaN)).toBe(false);
+    expect(shouldCancelRestOnPausedDrift(10_000, Number.POSITIVE_INFINITY)).toBe(false);
+    expect(shouldCancelRestOnPausedDrift(Number.NEGATIVE_INFINITY, 10_000)).toBe(false);
+    expect(shouldCancelRestOnPausedDrift(undefined as unknown as number, 10_000)).toBe(false);
   });
 });

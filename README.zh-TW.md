@@ -92,7 +92,7 @@
 - **技術實作與取捨（不更動 `v: 1` Schema）**：
   - 純函式計算固定毫秒（`0.5 / 1 / 2s`）與依 A 點當地 `localBpm` 換算的 Salsa `2 / 4` 拍前導緩衝（`computeLoopStartMs` 夾緊 `>= 0`）。
   - 自動升速依引擎區分：`local` 模式連續累加並四捨五入至小數點 2 位（夾緊 `min(2.0, rampMaxRate)`）；`youtube` 模式改選排序後嚴格大於目前速度且 `<= rampMaxRate` 的最小離散檔位，避免 `+0.05×` 被 IFrame API 彈回卡死，並統一透過 `applySpeed(nextRate, false)` 同步滑桿、`<output>`、`requestedRate`、`playbackRate`、`smoothClock` 與 `#speed-note`。
-  - 休息倒數採單一 `restTimerId` 並於手動暫停、手動跳轉、本機 `seeking`、手動調整循環起終點（`applyLoopNudge`／`snapLoopPointToAnchor`／`commitLoopInput`／拖曳旗子／`+1句`）、清除／關閉循環、切歌、切換本機檔、試聽拍型及 `pagehide` 時統一呼叫 `cancelPracticeRest()`，杜絕過期計時器幽靈續播。
+  - 休息倒數採單一 `restTimerId` 並於手動暫停、手動跳轉、本機 `seeking`、手動調整循環起終點（`applyLoopNudge`／`snapLoopPointToAnchor`／`commitLoopInput`／拖曳旗子／`+1句`）、清除／關閉循環、切歌、切換本機檔、試聽拍型及 `pagehide` 時統一呼叫 `cancelPracticeRest()`，杜絕過期計時器幽靈續播；休息期間手動按播放／Space 或觸發播放器 `play`／`PLAYING` 事件則改經 `resumeFromPracticeRest()` 回到含前導起點並更新冷卻時間，避免重複計數同一遍；針對 YouTube iframe 暫停拖曳不發出 `seeking` 的限制，另以 `shouldCancelRestOnPausedDrift()` 偵測偏移 `>= 500ms`（前 `400ms` 含高倍速停穩緩衝）自動取消休息。
 
 ## 本地開發與測試
 
