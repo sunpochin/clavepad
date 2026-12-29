@@ -1,0 +1,99 @@
+<!-- 檔案用途：ClavePad 繁體中文完整說明書（保留白話介紹與技術架構取捨）。所在層：專案文件。主要關聯：README.md、CONTRIBUTING.md、AGENTS.md、LICENSE。 -->
+[English](README.md) · **繁體中文** · [貢獻指南 (Contributing)](CONTRIBUTING.md)
+
+# ClavePad — Salsa YouTube 重音共筆
+
+## 小朋友也懂的介紹（怎麼用、為什麼有效）
+
+以前練 Salsa 聽不準 Clave 跟 Conga 的時候，大家常常盯著影片或亂猜哪一下是第 1 拍。**ClavePad** 就像替同一首 YouTube 歌曲疊上「三張透明貼紙」：
+
+1. **最下面：節拍貼紙（Beat Map）** — 老師邊聽邊點每個 8 拍的第 1 拍（或 4 拍過門翻拍），不怕老歌速度忽快忽慢。
+2. **中間：老師小抄層** — 寫上哪段有 Conga 雙擊、Clave 翻邊、或要練的動作，學生打開預設不會誤刪。
+3. **最上面：學生筆記層** — 學生可以寫自己的心得、卡關提醒，存進自己的瀏覽器；按一下「分享連結」就能把自己的貼紙壓成一條短短網址丟回群組，讓老師或同學確認後疊加進去，完全不蓋掉原本資料！
+
+而且畫面故意「做減法」：
+- **教學濾鏡**：一次只看 `1 & 5`、`Conga Tumbao (2, 4, 4&, 6, 8, 8&)`、`Son Clave` 或 `Rumba Clave`，配合老師正在教的那一層。
+- **盲聽毛玻璃（Peek to Check）**：預設可以先蓋上霧面玻璃，純靠耳朵踩步；覺得快跑拍時按住畫面（或按住鍵盤 `P` 鍵）掀開偷看對答案，放開又蓋回去！
+- **輕量提示音**：不用一直看螢幕，可以開一點點木魚 Clave 或 Conga 聲音陪著練耳朵，也能在沒播影片時直接試聽拍型。
+- **雙引擎播放**：遇到 YouTube 限制嵌入（例如 Error 150 / 101）或有廣告干擾時，一鍵改選本機 MP3 / MP4 音檔，照樣套用同一份共筆，還能真正用 `0.85×` 慢速跟無縫 A-B 循環。
+
+## 為什麼獨立 Repo（不與 Dance Stamp 硬綁）
+
+- **授權分離**：本專案程式碼採 **MIT License**，純 JSON 節拍共筆格式規格採 **CC0 1.0**（見 [LICENSE](LICENSE)），方便老師、DJ、社群與任何商業舞蹈教室自由使用與共建圖譜；`dance-stamp` 本體則是 PolyForm Noncommercial 1.0.0。
+- **隱私與 CSP 邊界分離**：`dance-stamp` 主站採零第三方連線與嚴格離線 CSP；本工具需要連網載入 YouTube IFrame API，獨立運作才不會污染主工作台的安全承諾。
+- **模組可共用**：核心純運算模組（`src/beat-engine.js`、`src/share-codec.js`）為零相依 Vanilla ES Modules，日後若需要可輕鬆雙向共用。
+
+## 技術架構與取捨
+
+### 1. 三層資料結構（`v: 1` JSON Schema）
+```json
+{
+  "v": 1,
+  "vid": "HEv0iBz4Xlc",
+  "title": "CALLE VAPOR - NOCHECITA",
+  "claveType": "son",
+  "fallbackBpm": 180,
+  "loop": { "aMs": null, "bMs": null },
+  "anchors": [
+    { "ms": 0, "beats": 8, "clave": "3-2" },
+    { "ms": 2667, "beats": 8, "clave": "3-2" }
+  ],
+  "layers": [
+    {
+      "id": "teacher-default",
+      "role": "teacher",
+      "author": "老師",
+      "notes": [
+        { "id": "note-1", "startMs": 0, "endMs": 8000, "tag": "conga", "text": "..." }
+      ]
+    }
+  ]
+}
+```
+- **分段線性錨點（Piecewise Linear Anchors）**：真人樂團錄音常有漂拍（Tempo Drift）與 4 拍過門翻邊（Bridge），以每個 8 拍／4 拍的點擊毫秒陣列做區段內插，比單一 BPM＋第一拍精準許多。當只有 1 個錨點時才用 `fallbackBpm`（預設 180 舞者數拍/分）外推；有 2 個以上錨點時僅在前後 1 個樂句內外推，超出則誠實顯示 `outOfRange`，不憑空偽造拍點。
+- **16 格半拍網格（`0..15`）**：支援半拍 `&` 擊點，完整表達 Salsa 核心節奏：
+  - `1-5`：`1`（index 0）、`5`（index 8）
+  - `conga`：Slap `2`（2）、`6`（10）；Open Tone 雙擊 `4`（6）、`4&`（7）、`8`（14）、`8&`（15）
+  - `son-clave`：3-2 為 `1, 2&, 4, 6, 7`（0, 3, 6, 10, 12）；2-3 為 `2, 3, 5, 6&, 8`（2, 4, 8, 11, 14）
+  - `rumba-clave`：3-2 為 `1, 2&, 4&, 6, 7`（0, 3, 7, 10, 12）；2-3 為 `2, 3, 5, 6&, 8&`（2, 4, 8, 11, 15）
+
+### 2. YouTube 時鐘平滑（PLL-like Smooth Clock）
+- YouTube IFrame API 的 `getCurrentTime()` 僅約 4–10 Hz 更新，直接驅動視覺會一格一格跳。
+- `createSmoothClock()` 結合 `performance.now()` 與 `playbackRate` 進行本地補間：誤差小於 `280ms` 時每次柔和修正 `25%` 漂移；誤差 `>= 280ms`（例如使用者拖進度條）時立即硬貼齊；暫停或緩衝時立即凍結。
+
+### 3. 零後端網址壓縮分享與非破壞性合併
+- `src/share-codec.js` 使用瀏覽器原生 `CompressionStream('deflate-raw')` ＋ Base64URL（前綴 `z1.`；不支援時自動回退純 JSON Base64URL `j1.`）把共筆壓進 `#m=...`。
+- 內建白名單驗證：拒絕 `__proto__`／`constructor`／`prototype`、超過 512 KiB、超過 200 個錨點、每層超過 500 則筆記、單則超過 1000 字元及無效區間。
+- 所有外部或使用者文字一律透過 `textContent` 渲染，杜絕 XSS。
+- 匯入採用分層非破壞性合併（`mergeDocuments`）：永不覆蓋或刪除本地學生筆記；重複匯入依 `note.id` 保持冪等；若同學的 `layer.id` 與本地衝突（例如同為 `student-local`），自動重新命名以保留雙方內容。
+
+### 4. 預載 4 首實測 YouTube 歌曲
+2026-12-29 從 VM 環境進行 oEmbed 與 embed 頁面實測（實際可嵌入狀況可能因台灣地區 IP 或版權設定不同）：
+1. `HEv0iBz4Xlc` — **CALLE VAPOR - NOCHECITA**（Calle Vapor，8:32）— 可嵌入（`playableInEmbed: true`）
+2. `r2-N4hh2DWM` — **Maite Hontelé - Nochecita ft. Herencia de Timbiquí**（Maite Hontelé，5:56）— 可嵌入（`playableInEmbed: true`）
+3. `qkoqQUcGH1A` — **Marc Anthony x Karol G - Donde Muere el Orgullo (Video Musical 2026)**（Eldorado Música，3:47）— 可嵌入（`playableInEmbed: true`）
+4. `OYtHvS7n7ic` — **Marc Anthony, NATHY PELUSO - Como en el Idilio (Official Video)**（marcanthonyVEVO，4:34）— 此環境檢查回傳 `UNPLAYABLE`（恰好可用來測試錯誤診斷與本機音檔切換備援）
+
+> 預載的錨點與筆記均明確標註 `[示範範本]`，僅用於展示三層結構與教學濾鏡操作，並非由自動偵測分析真實音訊產生。
+
+## 本地開發與測試
+
+僅需安裝 [Bun](https://bun.sh/)（無須 `npm install`）：
+
+```bash
+bun test        # 執行純邏輯與分享編解碼單元測試
+bun run dev     # 啟動本地靜態伺服器（預設 http://localhost:4173）
+bun run build   # 打包靜態資產與 Cloudflare _headers 至 dist/
+```
+
+## 部署到 Cloudflare（Workers Static Assets）
+
+白話說，這就像把已經裝箱的網頁放上全世界都連得到的免費書架，學生只要點網址就能開，不用再開著你自己的電腦。
+
+技術上，專案已附 [wrangler.jsonc](wrangler.jsonc) 與 [scripts/build.ts](scripts/build.ts)：執行 `bun run build` 只會輸出 `index.html`、`src/`、`LICENSE` 與 `dist/_headers`（含 YouTube 嵌入必須的 `Referrer-Policy: strict-origin-when-cross-origin`、`Content-Security-Policy`、`X-Content-Type-Options: nosniff` 與 `Permissions-Policy`），排除 `tests/` 與 `server.ts`。兩種部署方式擇一：
+
+1. **CLI 部署**：設定 `CLOUDFLARE_API_TOKEN`（需具備 Edit Cloudflare Workers 權限）後執行：
+   ```bash
+   bun run deploy:cf
+   ```
+2. **Git 自動部署（免提供 Token）**：將本專案推上獨立 GitHub repo 後，在 Cloudflare Dashboard 連接該 repo（Workers Builds 會自動讀取 `wrangler.jsonc` 執行 `bun run build` 並發布 `./dist`）。

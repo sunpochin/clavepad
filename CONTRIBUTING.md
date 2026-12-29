@@ -1,0 +1,82 @@
+<!-- 檔案用途：ClavePad 貢獻者指南（5 分鐘快速啟動、模組地圖、核心不變量、AI 協作規範與 PR 檢查清單）。所在層：協作文件。主要關聯：README.md、README.zh-TW.md、AGENTS.md、.github/PULL_REQUEST_TEMPLATE.md。 -->
+# Contributing to ClavePad
+
+> **歡迎加入 ClavePad（繁體中文簡短歡迎）**：謝謝你一起幫 Salsa 舞者跟老師把節拍工具做得更順手！不管你是想補一個小功能、修個節拍計算、還是幫忙做台灣手機實測，只要遵守「零後端、不洩漏個人資料、先跑測試再發 PR」就可以一起協作。下面有 5 分鐘上手步驟與清楚的規則。
+
+---
+
+## 5-Minute Quick Start
+
+ClavePad uses **Bun** and **zero npm runtime dependencies** (no `npm install` needed).
+
+```bash
+# 1. Fork & clone, then create a feature branch from main
+git checkout -b feat/your-scoped-topic
+
+# 2. Run unit tests
+bun test
+
+# 3. Run the local static server (http://localhost:4173)
+bun run dev
+
+# 4. Verify the Cloudflare static bundle output
+bun run build
+ls -la dist
+```
+
+> **Plain-language tip（白話說）**: `bun run build` only packs `index.html`, `src/`, `LICENSE`, and `_headers` into `dist/`. Never commit `dist/` to Git.
+
+---
+
+## Architecture & Module Map
+
+Keep pure logic decoupled from DOM and browser APIs so modules stay easy to unit-test and share:
+
+| File | Layer | Responsibility |
+| --- | --- | --- |
+| [src/beat-engine.js](src/beat-engine.js) | Pure Logic (no DOM) | `parseYouTubeId`, anchor normalization, piecewise linear beat interpolation, 16-step accent maps (`1-5`, `conga`, `son`, `rumba`), `createSmoothClock()`. |
+| [src/share-codec.js](src/share-codec.js) | Pure Logic (no DOM) | Document whitelist validation, prototype-pollution guards, `z1.`/`j1.` URL hash compression, and non-destructive `mergeDocuments()`. |
+| [src/audio-cue.js](src/audio-cue.js) | Web Audio Helper | Synthesized woodblock Clave & Conga cues + off-video rhythm previewer. |
+| [src/storage.js](src/storage.js) | Local Persistence | IndexedDB (`clavepad-v1`) primary store with `localStorage` fallback + profile storage. |
+| [src/songs.js](src/songs.js) | Seed Data | 4 preloaded real YouTube songs with `[示範範本]` demo layers (including `OYtHvS7n7ic` for `UNPLAYABLE` fallback testing). |
+| [src/app.js](src/app.js) | Web Controller | YouTube IFrame + local media dual-engine playback, keyboard/touch controls, subtractive filters, Peek-to-Check, and DOM rendering. |
+
+---
+
+## Core Invariants (Must Never Break)
+
+1. **$0 Zero-Backend Architecture**: Everything runs statically in the browser (`index.html` + `src/` + IndexedDB/localStorage + `#m=` URL hashes). Do **not** add backend databases, user accounts, telemetry, analytics, ads, or paid APIs.
+2. **Dual-Scope Licensing**: Software code is **MIT**; the `v: 1` BeatMap JSON schema specification is **CC0 1.0**. Do not introduce incompatible copyleft dependencies or proprietary SDKs.
+3. **Strict `textContent`-Only Rendering (No XSS)**: All user-supplied or URL-imported strings (`title`, `author`, `text`, `id`, error messages) **must** be rendered via `textContent` or safe DOM properties — never `innerHTML` or `insertAdjacentHTML` with untrusted data.
+4. **Prototype-Pollution & Payload Guards**: External JSON / `#m=` inputs must pass `validateDocument()` in [src/share-codec.js](src/share-codec.js), rejecting `__proto__`, `constructor`, `prototype`, circular refs, oversized payloads (`> 512 KiB`), and out-of-range counts/lengths.
+5. **Non-Destructive Layer Merging**: Importing a shared link must never overwrite or delete existing local student notes (`mergeDocuments()` renames colliding `layer.id`s and deduplicates by `note.id`).
+6. **Subtractive UI Philosophy**: Show only what helps the dancer's ear right now (filter layers, Peek-to-Check frosted glass). Avoid turning the screen into a noisy DAW timeline.
+7. **Privacy — No Private Videos or PII**: Never commit real student/teacher recordings, private class videos, real personal data, local absolute filenames, or secrets to Git, tests, issues, or PRs. Use synthetic fixtures or public YouTube IDs only.
+8. **Honest Verification**: Unit tests (`bun test`) verify pure logic, **not** physical mobile browsers or YouTube embed availability in a specific region. Never claim iPhone Safari or real-classroom behavior passed unless actually tested on a real device; mark untested device checks as `未驗證 / Not verified`.
+
+---
+
+## AI-Assisted PR Disclosure & Anti-Slop Guardrails
+
+We welcome AI-assisted contributions when reviewed carefully by a human:
+
+- **One scoped PR per issue**: Do not bundle unrelated refactors, formatting sweeps, or extra dependencies.
+- **Disclose AI assistance**: In your PR description, state which AI tool/model helped (if any) and what you manually verified.
+- **Verify locally before pushing**: Always run `bun test`, `bun run build`, and `git diff --check`. Read your entire diff line by line to ensure zero hallucinated APIs, dead code, or weakened tests.
+- **Mandatory AI Issue Title Rule**: When filing AI-triaged or AI-generated issues, follow the repository convention in [AGENTS.md](AGENTS.md):
+  `[AI: 廠商 / 模型] [建議: <模型層級> / <推理強度>] <原有優先級與摘要>`
+  (For example: `[AI: Google / Gemini] [建議: flash / medium] [P1][UX] ...`).
+
+---
+
+## PR Checklist
+
+Before opening a pull request against `main`:
+
+- [ ] Linked to an existing issue (e.g. `Closes #12`) and scoped strictly to that issue.
+- [ ] `bun test` passes with zero failures or skipped assertions.
+- [ ] `bun run build` succeeds and `dist/` contains only runtime assets (`index.html`, `src/`, `LICENSE`, `_headers`) — no docs, tests, or `.github/`.
+- [ ] `git diff --check` is clean and `dist/` is **not** staged/committed.
+- [ ] Any new human-maintained documentation includes both plain-language (ELI5 繁體中文) and technical explanations.
+- [ ] Security checks confirmed: no `innerHTML` with untrusted strings, no new third-party network origins outside CSP, no private videos or PII.
+- [ ] Honest test/device status documented in the PR body.
