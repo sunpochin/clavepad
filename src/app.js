@@ -504,16 +504,25 @@ function enablePreservesPitch(mediaEl) {
 }
 
 function updateAvailableYtRates() {
-  if (state.mode !== 'youtube' || !state.ytPlayer?.getAvailablePlaybackRates) {
+  if (state.mode !== 'youtube' || !state.ytPlayer) {
     renderSpeedButtons();
     return;
   }
-  const rates = state.ytPlayer.getAvailablePlaybackRates();
-  if (Array.isArray(rates) && rates.length > 0) {
-    const valid = rates.filter((r) => typeof r === 'number' && Number.isFinite(r) && r > 0);
-    if (valid.length > 0) {
-      state.availableRates = valid;
+  if (state.ytPlayer.getAvailablePlaybackRates) {
+    const rates = state.ytPlayer.getAvailablePlaybackRates();
+    if (Array.isArray(rates) && rates.length > 0) {
+      const valid = rates.filter((r) => typeof r === 'number' && Number.isFinite(r) && r > 0);
+      if (valid.length > 0) {
+        state.availableRates = valid;
+      }
     }
+  }
+  // 使用者可能在 YouTube 尚未 ready 前就已先選好速度（例如 0.85×），
+  // 若直接用 getPlaybackRate() 的預設 1× 覆寫 state.playbackRate，會造成實際播放速度、
+  // <output>、滑桿與 #speed-note 彼此不一致；就緒後須依 state.requestedRate 重新貼齊並套用。
+  if (state.ytReady && state.ytPlayer.setPlaybackRate) {
+    applySpeed(state.requestedRate, false);
+    return;
   }
   const current = state.ytPlayer.getPlaybackRate?.();
   if (typeof current === 'number' && Number.isFinite(current) && current > 0) {

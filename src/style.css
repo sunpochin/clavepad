@@ -1021,6 +1021,7 @@
   .speed-bar {
     display: grid;
     gap: 0.45rem;
+    min-inline-size: 0;
     padding-top: var(--space-2);
     border-top: 1px solid var(--line-hairline);
   }
@@ -1030,14 +1031,19 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.4rem var(--space-3);
+    min-inline-size: 0;
+    max-inline-size: 100%;
   }
 
   .speed-control-main {
     display: flex;
+    /* 320px 窄螢幕扣除 .shell 與 .card 邊距後僅約 262px，必須允許滑桿與按鈕換行避免水平溢位裁切 */
+    flex-wrap: wrap;
     flex: 1 1 260px;
     align-items: center;
     gap: 0.45rem;
     min-inline-size: 0;
+    max-inline-size: 100%;
   }
 
   .speed-label {
@@ -1092,8 +1098,8 @@
     appearance: none;
     -webkit-appearance: none;
     flex: 1 1 120px;
-    inline-size: 100%;
-    min-inline-size: 96px;
+    min-inline-size: min(96px, 100%);
+    max-inline-size: 100%;
     block-size: 2.5rem;
     margin: 0;
     padding: 0;
