@@ -21,6 +21,7 @@ ClavePad is intentionally **subtractive and zero-backend**:
 - **Peek-to-Check Frosted Glass**: Cover the visual grid with frosted glass so dancers train their ears first; press and hold the screen (or hold the `P` key) to peek and verify, then release to return to blind listening.
 - **Lightweight Web Audio Cues**: Synthesized Clave woodblock and Conga cues for ear training and off-video rhythm preview.
 - **Dual-Engine Playback**: Plays YouTube via the IFrame API, and switches with one click to a local MP3/MP4 file when YouTube embed restrictions (`Error 150 / 101`) or ads get in the way—keeping the exact same BeatMap, `0.85×` slow-down, and seamless A-B loop.
+- **Fine-Grained Playback Speed Control**: Local media supports a native `0.25×–2.00×` slider (`0.05×` steps, `preservesPitch = true`) unlocking the `0.85× / 0.90×` Salsa sweet spot, with `Shift+,` / `Shift+.` stepping and `0` to reset to `1.00×`; YouTube mode honestly reports discrete snapped playback rates (`src/speed-control.js`).
 
 ---
 
