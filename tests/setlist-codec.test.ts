@@ -306,4 +306,39 @@ describe('validateSetlist 安全護欄與邊界', () => {
     expect(() => validateSetlist({ ...minimal, v: 2 })).toThrow();
     expect(() => validateSetlist({ ...minimal, kind: 'document' })).toThrow();
   });
+
+  test('重複的 64 字元滿長曲目 ID 會保留尾碼空間去重且不陷入無窮迴圈', () => {
+    const fullId = 'a'.repeat(64);
+    const collidedSuffixId = `${'a'.repeat(62)}-2`;
+
+    // 12 首全部使用同一個 64 字元 ID（涵蓋 1 位數 -2..-9 與 2 位數 -10..-12 尾碼）
+    const twelveSame = validateSetlist({
+      ...sampleFiveSongSetlist,
+      tracks: Array.from({ length: 12 }, (_, idx) => ({
+        ...makeTrack(idx + 1),
+        id: fullId,
+      })),
+    });
+    const twelveIds = twelveSame.tracks.map((track) => track.id);
+    expect(new Set(twelveIds).size).toBe(12);
+    for (const id of twelveIds) {
+      expect(id.length).toBeLessThanOrEqual(64);
+    }
+    expect(twelveIds[0]).toBe(fullId);
+    expect(twelveIds[1]).toBe(`${'a'.repeat(62)}-2`);
+    expect(twelveIds[9]).toBe(`${'a'.repeat(61)}-10`);
+
+    // 若 -2 候選 ID 已先被前一首佔用，必須繼續遞增到 -3 且維持長度 <= 64
+    const withPreexistingSuffix = validateSetlist({
+      ...sampleFiveSongSetlist,
+      tracks: [
+        { ...makeTrack(1), id: collidedSuffixId },
+        { ...makeTrack(2), id: fullId },
+        { ...makeTrack(3), id: fullId },
+      ],
+    });
+    const suffixIds = withPreexistingSuffix.tracks.map((track) => track.id);
+    expect(suffixIds).toEqual([collidedSuffixId, fullId, `${'a'.repeat(62)}-3`]);
+    expect(new Set(suffixIds).size).toBe(3);
+  });
 });

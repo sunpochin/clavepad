@@ -14,6 +14,23 @@
     gap: var(--space-3);
     text-decoration: none;
     color: inherit;
+    min-inline-size: 0;
+  }
+
+  .brand-link > div {
+    min-inline-size: 0;
+  }
+
+  /* 覆寫 style.css 的單行限制：講義頁的徽章（例如長狀態提示、老師名、日期標籤）與已儲存歌名按鈕在窄螢幕必須可換行 */
+  .handout-main .badge {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-inline-size: 100%;
+  }
+
+  .handout-main .status-strip p {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
   }
 
   /* 分頁切換列：底線由 ::after border 繪製，確保強制色彩模式也能辨識選中狀態 */
@@ -73,6 +90,11 @@
     background: var(--accent-conga-soft);
     color: var(--ink-primary);
     font-size: 0.88rem;
+    overflow-wrap: anywhere;
+  }
+
+  .handout-banner > span {
+    min-inline-size: 0;
   }
 
   .handout-banner-error {
@@ -100,11 +122,13 @@
     font-weight: 800;
     line-height: 1.25;
     letter-spacing: -0.015em;
+    overflow-wrap: anywhere;
   }
 
   .handout-summary {
     color: var(--ink-secondary);
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
     max-inline-size: 68ch;
   }
 
@@ -128,6 +152,7 @@
     font-size: 0.92rem;
     color: var(--ink-primary);
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .demo-actions {
@@ -418,6 +443,13 @@
     gap: var(--space-2);
   }
 
+  .saved-songs-list .btn {
+    white-space: normal;
+    text-align: start;
+    overflow-wrap: anywhere;
+    max-inline-size: 100%;
+  }
+
   .builder-track-list {
     display: grid;
     gap: var(--space-3);
@@ -466,6 +498,7 @@
     color: var(--accent-clave);
     font-size: 0.82rem;
     font-weight: 600;
+    overflow-wrap: anywhere;
   }
 
   .handout-empty {

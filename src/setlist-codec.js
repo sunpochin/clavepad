@@ -228,11 +228,17 @@ export function validateSetlist(raw) {
 
     let trackId = cleanId(rawTrack.id, `t${i + 1}`);
     if (seenIds.has(trackId)) {
+      // 先預留尾碼（例如 -2、-10）的字元長度再截斷，並用同一個候選 ID 檢查唯一性；
+      // 否則 64 字元滿長重複 ID 在 while 內被 slice 掉尾碼後會永遠撞名並陷入無窮迴圈。
+      const baseId = trackId;
       let suffix = 2;
-      while (seenIds.has(`${trackId}-${suffix}`.slice(0, MAX_TRACK_ID_LENGTH))) {
+      let candidate = '';
+      do {
+        const suffixText = `-${suffix}`;
+        candidate = `${baseId.slice(0, MAX_TRACK_ID_LENGTH - suffixText.length)}${suffixText}`;
         suffix++;
-      }
-      trackId = `${trackId.slice(0, MAX_TRACK_ID_LENGTH - String(suffix).length - 1)}-${suffix}`;
+      } while (seenIds.has(candidate));
+      trackId = candidate;
     }
     seenIds.add(trackId);
 

@@ -673,13 +673,23 @@ function buildShareBaseUrl() {
   return `${window.location.origin}${window.location.pathname}`;
 }
 
-function scheduleEncodeDraft(delayMs = 180) {
+function cancelScheduledEncode() {
   clearTimeout(state.encodeTimer);
+  state.encodeTimer = 0;
+}
+
+function scheduleEncodeDraft(delayMs = 180) {
+  cancelScheduledEncode();
   state.encodeTimer = window.setTimeout(() => {
+    state.encodeTimer = 0;
     void refreshEncodedUrl();
   }, delayMs);
 }
 
+/**
+ * 立即驗證並重新編碼目前草稿網址。
+ * @returns {Promise<string | null>} 本次編碼完成且仍為最新 seq 時回傳完整網址；失敗或被新編碼取代則回傳 null
+ */
 async function refreshEncodedUrl() {
   const seq = ++state.encodeSeq;
   clearValidationMarks();
@@ -687,7 +697,7 @@ async function refreshEncodedUrl() {
 
   try {
     const encoded = await encodeSetlistPayload(state.draft);
-    if (seq !== state.encodeSeq) return;
+    if (seq !== state.encodeSeq) return null;
     showBuilderError('');
     const fullUrl = `${buildShareBaseUrl()}${encoded.fullHash}`;
     state.lastEncodedUrl = fullUrl;
@@ -699,8 +709,9 @@ async function refreshEncodedUrl() {
     els.builderFitBadge.textContent = encoded.fitsUrl
       ? `適合 LINE／WhatsApp 分享（上限 ${URL_SAFE_CHAR_LIMIT}）`
       : '超過建議長度，建議移除內嵌共筆或下載 .json';
+    return fullUrl;
   } catch (err) {
-    if (seq !== state.encodeSeq) return;
+    if (seq !== state.encodeSeq) return null;
     const message = err instanceof Error ? err.message : '週課表欄位格式無效。';
     state.lastEncodedUrl = '';
     state.lastEncodedFits = false;
@@ -711,6 +722,7 @@ async function refreshEncodedUrl() {
     if (message.includes('demoUrl')) els.bDemoUrl.setAttribute('aria-invalid', 'true');
     if (message.includes('標題')) els.bTitle.setAttribute('aria-invalid', 'true');
     showBuilderError(message);
+    return null;
   }
 }
 
@@ -766,6 +778,12 @@ async function addTrackFromSourceInput(rawInput) {
       };
       if (els.bEmbedToken.checked && SHARE_TOKEN_RE.test(rawToken)) {
         newTrack.shareToken = rawToken;
+      }
+      // 非同步解碼期間若使用者連續送出，需再次檢查上限以免超過 12 首
+      if (state.draft.tracks.length >= MAX_SETLIST_TRACKS) {
+        els.bAddInput.setAttribute('aria-invalid', 'true');
+        showBuilderError(`每份週課表最多 ${MAX_SETLIST_TRACKS} 首曲目，請先移除舊曲目再新增。`);
+        return;
       }
       state.draft.tracks.push(newTrack);
       els.bAddInput.value = '';
@@ -861,6 +879,11 @@ async function refreshSavedSongs() {
           /* 若編碼失敗則僅帶入 YouTube vid */
         }
       }
+      // 編碼共筆 token 為非同步，再次檢查上限以免連點超過 12 首
+      if (state.draft.tracks.length >= MAX_SETLIST_TRACKS) {
+        showBuilderError(`每份週課表最多 ${MAX_SETLIST_TRACKS} 首曲目。`);
+        return;
+      }
       state.draft.tracks.push(track);
       showBuilderError('');
       renderBuilderTracks();
@@ -941,10 +964,13 @@ function bindEvents() {
   });
 
   els.copySetlistUrlBtn.addEventListener('click', async () => {
-    await refreshEncodedUrl();
-    if (!state.lastEncodedUrl) return;
+    // 複製前先取消尚未觸發的防抖編碼計時器，避免舊排程插隊使 seq 過期；
+    // 並直接複製 refreshEncodedUrl() 回傳的新鮮網址，避免讀取過期或失效的 state.lastEncodedUrl。
+    cancelScheduledEncode();
+    const freshUrl = await refreshEncodedUrl();
+    if (!freshUrl) return;
     try {
-      await navigator.clipboard.writeText(state.lastEncodedUrl);
+      await navigator.clipboard.writeText(freshUrl);
       say('已複製週課表分享連結！貼到 LINE 或 WhatsApp 即可直接點開。');
     } catch {
       els.builderUrlOutput.select();
@@ -1030,10 +1056,12 @@ async function init() {
   bindEvents();
 
   const rawHash = window.location.hash;
-  if (rawHash && rawHash.includes('set=')) {
+  const hashParams = rawHash.replace(/^#/, '');
+  // 僅在明確存在 set= 參數時解碼，避免 #reset=1 等子字串誤判成損毀的週課表連結
+  if (hashParams.startsWith('set=') || hashParams.includes('&set=')) {
     try {
       const decoded = await decodeSetlistPayload(rawHash);
-      const encodedToken = rawHash.replace(/^#/, '').split('&').find((p) => p.startsWith('set='))?.slice(4) || '';
+      const encodedToken = hashParams.split('&').find((p) => p.startsWith('set='))?.slice(4) || '';
       state.isSample = false;
       state.viewSetlist = decoded;
       state.draft = structuredClone(decoded);
