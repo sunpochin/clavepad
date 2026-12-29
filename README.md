@@ -23,6 +23,7 @@ ClavePad is intentionally **subtractive and zero-backend**:
 - **Dual-Engine Playback**: Plays YouTube via the IFrame API, and switches with one click to a local MP3/MP4 file when YouTube embed restrictions (`Error 150 / 101`) or ads get in the way—keeping the exact same BeatMap, `0.85×` slow-down, and seamless A-B loop.
 - **Fine-Grained Playback Speed Control**: Local media supports a native `0.25×–2.00×` slider (`0.05×` steps, `preservesPitch = true`) unlocking the `0.85× / 0.90×` Salsa sweet spot, with `Shift+,` / `Shift+.` stepping and `0` to reset to `1.00×`; YouTube mode honestly reports discrete snapped playback rates (`src/speed-control.js`).
 - **Precision A-B Loop Trimming**: Draggable scrubber flags (`±1s` / `±0.1s` nudge buttons, arrow keys `±1s` / `Shift ±50ms` / `Alt ±5s`), IME-safe `m:ss.cc` inputs, snap-to-downbeat-anchor (filtered to actual media duration), and `+1 phrase` (8-beat) expansion (`src/loop-trim.js`).
+- **Practice Automation**: Hands-free A-B loop training with fixed (`0.5/1/2s`) or local-BPM-scaled Salsa lead-in (`2/4` beats), inter-loop rest countdown, target rep counter/auto-stop, and engine-aware speed ramping (`src/practice-automation.js`).
 
 ---
 

@@ -17,6 +17,7 @@
 - **輕量提示音**：不用一直看螢幕，可以開一點點木魚 Clave 或 Conga 聲音陪著練耳朵，也能在沒播影片時直接試聽拍型。
 - **雙引擎播放**：遇到 YouTube 限制嵌入（例如 Error 150 / 101）或有廣告干擾時，一鍵改選本機 MP3 / MP4 音檔，照樣套用同一份共筆，還能真正用 `0.85×` 慢速跟無縫 A-B 循環。
 - **細緻播放速度滑桿與快捷鍵**：本機音檔可用滑桿或 `Shift+,`／`Shift+.` 每 `0.05×` 微調（`0.25×`–`2.00×`），特別補齊 Salsa 最實用的 `0.85×／0.90×` 黃金練耳區間且慢放不變調；按 `0` 鍵一鍵回到原速 `1.00×`。若在 YouTube 播放遇到固定檔位限制，畫面也會誠實顯示實際貼齊的速度，不騙人。
+- **貼身循環陪練（自動練習設定）**：就像請了一個不會累的小幫手——可以設定重播前先「退 4 拍」聽前一段 `5-6-7-8` 再穩穩接進第 1 拍、每遍之間停 1–5 秒回想剛剛的 `3-2`／`2-3`、每練滿 N 遍自動升速回原速，或是練滿指定次數自動暫停，不用一直跑去按螢幕！
 
 ## 為什麼獨立 Repo（不與 Dance Stamp 硬綁）
 
@@ -85,6 +86,13 @@
 ### 6. A/B 循環點精細微調（`src/loop-trim.js`）
 - **白話說（小朋友也懂）**：以前設循環起點跟終點只能憑感覺按，差 0.1 秒整個 8 拍聽起來就卡卡的。現在播放器下面多了一條軌道與兩支可拖曳的小旗子（A 與 B），還能按 `-1s / -0.1s / +0.1s / +1s` 微調、直接打精準時間（例如 `1:04.25`），或按「吸第 1 拍」自動貼齊老師標好的第 1 拍、「+1句」往後多包一個 8 拍。
 - **技術實作與取捨**：純運算邏輯抽離至零 DOM 相依的 `src/loop-trim.js`（不更動 `src/share-codec.js` v1 schema），支援 `formatTimeCentis`（`m:ss.cc`）、嚴格 `parseTimecodeMs`（阻擋負數與秒數 `>= 60`）、`resolveTrackDurationMs`（已知媒體長度直接使用實際值，未載入時才回退估計值與 `60_000ms` 保底防除以 0）、`MIN_LOOP_GAP_MS = 200` 最小間距夾緊且絕不輸出 `aMs >= bMs`、`snapPointToNearestAnchor`（先過濾 `maxDurationMs` 內錨點再排序＋間距守衛）與 `expandLoopByOnePhrase`（依當地錨點區段 BPM 計算 8 拍）。旗子拖曳採用 Pointer Capture（`touch-action: none`）並在放開後寫入儲存；聚焦旗子可用方向鍵微調（`±1s`、`Shift` `±50ms`、`Alt` `±5s`）；時間碼輸入採用 IME 安全 `Enter`（`isComposing || keyCode === 229`）與 `dataset.dirty` 守衛 `blur`（避免截斷既有毫秒精度），觸控裝置熱區 `>= 44px`。
+
+### 7. 循環訓練自動化（`src/practice-automation.js`）
+- **白話說（小朋友也懂）**：設定好 A-B 區間後，只要打開「自動練習設定」，它就會照你的節奏幫你先倒數退 2 拍或 4 拍讓你穩穩接進第 1 拍、每遍之間停幾秒喘口氣回想、練滿指定次數自動停下來，甚至每幾遍偷偷幫你加一點速度，雙手完全不用碰螢幕。
+- **技術實作與取捨（不更動 `v: 1` Schema）**：
+  - 純函式計算固定毫秒（`0.5 / 1 / 2s`）與依 A 點當地 `localBpm` 換算的 Salsa `2 / 4` 拍前導緩衝（`computeLoopStartMs` 夾緊 `>= 0`）。
+  - 自動升速依引擎區分：`local` 模式連續累加並四捨五入至小數點 2 位（夾緊 `min(2.0, rampMaxRate)`）；`youtube` 模式改選排序後嚴格大於目前速度且 `<= rampMaxRate` 的最小離散檔位，避免 `+0.05×` 被 IFrame API 彈回卡死，並統一透過 `applySpeed(nextRate, false)` 同步滑桿、`<output>`、`requestedRate`、`playbackRate`、`smoothClock` 與 `#speed-note`。
+  - 休息倒數採單一 `restTimerId` 並於手動暫停、手動跳轉、本機 `seeking`、手動調整循環起終點（`applyLoopNudge`／`snapLoopPointToAnchor`／`commitLoopInput`／拖曳旗子／`+1句`）、清除／關閉循環、切歌、切換本機檔、試聽拍型及 `pagehide` 時統一呼叫 `cancelPracticeRest()`，杜絕過期計時器幽靈續播。
 
 ## 本地開發與測試
 

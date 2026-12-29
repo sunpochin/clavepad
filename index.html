@@ -169,6 +169,7 @@
               <button type="button" id="toggle-loop-btn" class="btn" aria-pressed="false">循環關</button>
               <button type="button" id="clear-loop-btn" class="btn btn-ghost">清除</button>
               <span id="loop-range-readout" class="loop-readout">未設區間</span>
+              <span id="practice-rep-badge" class="badge badge-practice" hidden></span>
             </div>
           </div>
 
@@ -261,6 +262,83 @@
               <span id="speed-note" class="hint-inline">YouTube 僅提供影片回報的固定檔位；需要 0.85× 可改選本機音檔</span>
             </div>
           </div>
+
+          <details id="practice-auto-details" class="practice-auto-panel">
+            <summary class="practice-auto-summary">
+              <span class="practice-auto-summary-title">自動練習設定（前導拍／休息／自動升速／次數停止）</span>
+              <span id="practice-auto-summary-meta" class="meta-mono">預設關閉</span>
+            </summary>
+
+            <div class="practice-auto-body">
+              <div class="practice-auto-row">
+                <label class="practice-field" for="practice-leadin-select">
+                  <span>A 點前導緩衝</span>
+                  <select id="practice-leadin-select">
+                    <option value="0">無 (0s)</option>
+                    <option value="500">0.5 秒</option>
+                    <option value="1000">1 秒</option>
+                    <option value="2000">2 秒</option>
+                    <option value="beats-2">退 2 拍（Salsa 預備）</option>
+                    <option value="beats-4">退 4 拍（先聽 5-6-7-8 進 1）</option>
+                  </select>
+                </label>
+
+                <label class="practice-field" for="practice-rest-select">
+                  <span>循環間休息</span>
+                  <select id="practice-rest-select">
+                    <option value="0">0 秒</option>
+                    <option value="1">1 秒</option>
+                    <option value="2">2 秒</option>
+                    <option value="3">3 秒</option>
+                    <option value="5">5 秒</option>
+                  </select>
+                </label>
+
+                <button type="button" id="skip-rest-btn" class="btn btn-subtle" hidden>略過休息</button>
+              </div>
+
+              <div class="practice-auto-row">
+                <label class="practice-field" for="practice-stop-after">
+                  <span>練滿次數自動停（0=無限）</span>
+                  <input id="practice-stop-after" type="number" min="0" max="999" step="1" value="0">
+                </label>
+                <button type="button" id="reset-reps-btn" class="btn btn-ghost">重設計數</button>
+              </div>
+
+              <div class="practice-auto-row practice-ramp-row">
+                <label class="switch-label" for="practice-ramp-toggle">
+                  <input id="practice-ramp-toggle" type="checkbox">
+                  自動升速
+                </label>
+                <label class="practice-field" for="practice-ramp-every">
+                  <span>每</span>
+                  <input id="practice-ramp-every" type="number" min="1" max="20" step="1" value="2">
+                  <span>遍</span>
+                </label>
+                <label class="practice-field" for="practice-ramp-step">
+                  <span>幅度</span>
+                  <select id="practice-ramp-step">
+                    <option value="0.05">+0.05×</option>
+                    <option value="0.1">+0.10×</option>
+                    <option value="0.25">+0.25×</option>
+                  </select>
+                </label>
+                <label class="practice-field" for="practice-ramp-max">
+                  <span>上限</span>
+                  <select id="practice-ramp-max">
+                    <option value="0.85">0.85×</option>
+                    <option value="0.9">0.90×</option>
+                    <option value="0.95">0.95×</option>
+                    <option value="1" selected>1.00×</option>
+                    <option value="1.1">1.10×</option>
+                    <option value="1.25">1.25×</option>
+                  </select>
+                </label>
+              </div>
+
+              <p class="hint-inline">YouTube 自動升速會跳至下一個可用倍速檔位；需要 +0.05× 細調請改選本機音檔。</p>
+            </div>
+          </details>
         </section>
 
         <!-- 減法重音視覺化層 -->
