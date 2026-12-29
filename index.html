@@ -47,7 +47,10 @@
   <main id="main-content" class="shell main-layout" tabindex="-1">
     <!-- 單一 polite 狀態通知列 -->
     <div class="status-strip">
-      <p id="status-message" role="status" aria-live="polite" aria-atomic="true">已載入預載歌曲。可切換歌曲、開啟盲聽遮罩或貼上自己的 YouTube 連結。</p>
+      <div class="status-main">
+        <p id="status-message" role="status" aria-live="polite" aria-atomic="true">已載入預載歌曲。可切換歌曲、開啟盲聽遮罩或貼上自己的 YouTube 連結。</p>
+        <button type="button" id="undo-stamp-btn" class="mini-btn undo-stamp-btn" hidden>復原</button>
+      </div>
       <span id="save-badge" class="save-badge">本機已儲存</span>
     </div>
 
@@ -265,6 +268,7 @@
             </div>
             <button type="button" id="apply-loop-to-note-btn" class="btn btn-ghost">帶入 A-B</button>
           </div>
+          <p id="tag-stamp-hint" class="hint-inline tag-stamp-hint">文字空白時點標籤＝直接秒標；有輸入說明時＝切換分類（C 鍵秒標 Conga）</p>
 
           <div class="note-form-row note-submit-row">
             <label for="note-text-input" class="visually-hidden">筆記內容</label>
@@ -303,7 +307,7 @@
     <!-- 快捷鍵與隱私說明 -->
     <footer class="site-footer shell-inline">
       <p class="footer-shortcuts">
-        快捷鍵：<kbd>Space</kbd> 播／停 · <kbd>P</kbd> 按住偷看盲聽 · <kbd>A</kbd>／<kbd>B</kbd> 設區間 · <kbd>L</kbd> 循環 · <kbd>N</kbd> 抓時間記筆記 · <kbd>T</kbd> 點第 1 拍 · <kbd>4</kbd> 標 4 拍過門
+        快捷鍵：<kbd>Space</kbd> 播／停 · <kbd>P</kbd> 按住偷看盲聽 · <kbd>A</kbd>／<kbd>B</kbd> 設區間 · <kbd>L</kbd> 循環 · <kbd>N</kbd> 抓時間記筆記 · <kbd>C</kbd> 秒標 Conga · <kbd>T</kbd> 點第 1 拍 · <kbd>4</kbd> 標 4 拍過門
       </p>
       <p class="footer-meta">
         零後端、免帳號：筆記僅存於你的瀏覽器。嵌入播放時會連線 YouTube；本專案採 <strong>MIT 程式碼授權</strong>，JSON 共筆格式採 <strong>CC0 1.0</strong>，與 Dance Stamp 獨立運作。

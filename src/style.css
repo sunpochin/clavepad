@@ -263,6 +263,27 @@
     color: var(--ink-secondary);
   }
 
+  .status-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    flex: 1 1 240px;
+    min-inline-size: 0;
+  }
+
+  .undo-stamp-btn {
+    border-color: var(--accent-downbeat);
+    color: var(--accent-downbeat);
+    font-weight: 700;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .undo-stamp-btn:hover {
+    background: var(--accent-downbeat-soft);
+  }
+
   .save-badge {
     font-size: 0.76rem;
     font-weight: 600;
@@ -364,7 +385,7 @@
 
   /* 觸控裝置加大點擊熱區 */
   @media (pointer: coarse) {
-    .btn, .filter-btn, .tag-chip, .chip-btn {
+    .btn, .filter-btn, .tag-chip, .chip-btn, .undo-stamp-btn {
       min-block-size: 44px;
     }
   }
@@ -1178,6 +1199,11 @@
     color: #fffdf8;
   }
 
+  .tag-stamp-hint {
+    font-size: 0.76rem;
+    line-height: 1.4;
+  }
+
   .note-submit-row {
     align-items: stretch;
   }
@@ -1247,6 +1273,29 @@
     border-color: var(--accent-downbeat);
     background: #fff9f5;
     box-shadow: 0 0 0 1px rgba(200, 67, 38, 0.25);
+  }
+
+  /* 剛秒標建立的新筆記卡：降低動態偏好下僅保留靜態高對比標示，無偏好時才播放微幅脈動 */
+  .note-card.is-just-stamped {
+    border-color: var(--accent-conga);
+    background: var(--accent-conga-soft);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .note-card.is-just-stamped {
+      animation: note-stamp-pulse 750ms ease-out;
+    }
+  }
+
+  @keyframes note-stamp-pulse {
+    0% {
+      transform: scale(0.985);
+      box-shadow: 0 0 0 3px rgba(168, 94, 10, 0.35);
+    }
+    100% {
+      transform: scale(1);
+      box-shadow: 0 0 0 0 rgba(168, 94, 10, 0);
+    }
   }
 
   .note-card-head {
