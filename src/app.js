@@ -655,6 +655,14 @@ function renderIdentityUi() {
       els.noteSubmitBtn.textContent = '加入筆記';
     }
   }
+  if (!writingTeacher && state.lastInstantStamp) {
+    const stampedLayer = state.doc?.layers?.find((l) => l.id === state.lastInstantStamp.layerId);
+    if (stampedLayer?.role === 'teacher') {
+      // 老師層鎖回唯讀時一併清除復原狀態，避免透過「復原」繞過唯讀保護刪除老師筆記
+      state.lastInstantStamp = null;
+      els.undoStampBtn.hidden = true;
+    }
+  }
   els.noteTargetHint.textContent = writingTeacher
     ? `將寫入：老師教學層（${state.profile.author || '老師'}）`
     : `將寫入：我的筆記層（學生：${state.profile.author || '我'}）`;
@@ -1485,6 +1493,11 @@ function bindEvents() {
       return;
     }
     const layer = state.doc.layers.find((l) => l.id === last.layerId);
+    if (layer && layer.role === 'teacher' && !(state.profile.role === 'teacher' && state.unlockTeacher)) {
+      // 雙重檢查老師層寫入權限，確保不會繞過唯讀鎖刪除老師筆記
+      say('老師教學層目前已鎖定為唯讀，無法復原該筆老師秒標。');
+      return;
+    }
     const beforeCount = layer ? layer.notes.length : 0;
     if (layer) {
       layer.notes = layer.notes.filter((n) => n.id !== last.noteId);
