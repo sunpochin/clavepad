@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "ClavePad — Salsa YouTube Overlay",
+  "version": "0.1.0",
+  "description": "輕量浮動於 YouTube 影片頁面的 Salsa 節拍重音條與 #m=z1 共筆工具（避開 Error 150 嵌入限制，資料留在本機）。",
+  "permissions": [
+    "storage"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "beat-engine.js",
+        "share-codec.js",
+        "bridge.js",
+        "overlay.css"
+      ],
+      "matches": [
+        "https://www.youtube.com/*"
+      ]
+    }
+  ]
+}
