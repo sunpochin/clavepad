@@ -48,8 +48,8 @@ Keep pure logic decoupled from DOM and browser APIs so modules stay easy to unit
 1. **$0 Zero-Backend Architecture**: Everything runs statically in the browser (`index.html` + `src/` + IndexedDB/localStorage + `#m=` URL hashes). Do **not** add backend databases, user accounts, telemetry, analytics, ads, or paid APIs.
 2. **Dual-Scope Licensing**: Software code is **MIT**; the `v: 1` BeatMap JSON schema specification is **CC0 1.0**. Do not introduce incompatible copyleft dependencies or proprietary SDKs.
 3. **Strict `textContent`-Only Rendering (No XSS)**: All user-supplied or URL-imported strings (`title`, `author`, `text`, `id`, error messages) **must** be rendered via `textContent` or safe DOM properties — never `innerHTML` or `insertAdjacentHTML` with untrusted data.
-4. **Prototype-Pollution & Payload Guards**: External JSON / `#m=` inputs must pass `validateDocument()` in [src/share-codec.js](src/share-codec.js), rejecting `__proto__`, `constructor`, `prototype`, circular refs, oversized payloads (`> 512 KiB`), and out-of-range counts/lengths.
-5. **Non-Destructive Layer Merging**: Importing a shared link must never overwrite or delete existing local student notes (`mergeDocuments()` renames colliding `layer.id`s and deduplicates by `note.id`).
+4. **Prototype-Pollution & Payload Guards**: External JSON / `#m=` inputs must pass `validateDocument()` in [src/share-codec.js](src/share-codec.js), rejecting `__proto__`, `constructor`, `prototype`, circular refs, oversized payloads (`> 512 KiB`), and out-of-range counts (while `cleanString()` truncates string fields like `text`/`title`/`author`/`id` to their max lengths).
+5. **Non-Destructive Layer Merging**: Importing a shared link must never overwrite or delete existing local student notes (`mergeDocuments()` renames incoming `student` layers colliding with `localStudentId` such as `student-local` and deduplicates notes by `note.id`).
 6. **Subtractive UI Philosophy**: Show only what helps the dancer's ear right now (filter layers, Peek-to-Check frosted glass). Avoid turning the screen into a noisy DAW timeline.
 7. **Privacy — No Private Videos or PII**: Never commit real student/teacher recordings, private class videos, real personal data, local absolute filenames, or secrets to Git, tests, issues, or PRs. Use synthetic fixtures or public YouTube IDs only.
 8. **Honest Verification**: Unit tests (`bun test`) verify pure logic, **not** physical mobile browsers or YouTube embed availability in a specific region. Never claim iPhone Safari or real-classroom behavior passed unless actually tested on a real device; mark untested device checks as `未驗證 / Not verified`.
@@ -64,7 +64,7 @@ We welcome AI-assisted contributions when reviewed carefully by a human:
 - **Disclose AI assistance**: In your PR description, state which AI tool/model helped (if any) and what you manually verified.
 - **Verify locally before pushing**: Always run `bun test`, `bun run build`, and `git diff --check`. Read your entire diff line by line to ensure zero hallucinated APIs, dead code, or weakened tests.
 - **Mandatory AI Issue Title Rule**: When filing AI-triaged or AI-generated issues, follow the repository convention in [AGENTS.md](AGENTS.md):
-  `[AI: 廠商 / 模型] [建議: <模型層級> / <推理強度>] <原有優先級與摘要>`
+  `[AI: <廠商 / 模型>] [建議: <模型層級> / <推理強度>] <原有優先級與摘要>`
   (For example: `[AI: Google / Gemini] [建議: flash / medium] [P1][UX] ...`).
 - **Cross-Model Review & Authorized Merge Protocol**: See Section 6 of [AGENTS.md](AGENTS.md) for the repo-tracked independent cross-model review (`pro` ↔ `flash` / Codex) and authorized sequential merge rules.
 

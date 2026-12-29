@@ -63,7 +63,7 @@ ClavePad has **zero runtime npm dependencies** and uses pure Vanilla ES Modules:
 | [src/share-codec.js](src/share-codec.js) | Pure codec & merge | Schema whitelist validator (rejects `__proto__`/`constructor`/`prototype`, enforces size/count limits), `deflate-raw` + Base64URL (`z1.` / `j1.`) `#m=` codec, and idempotent `mergeDocuments()`. Zero external dependencies. |
 | [src/audio-cue.js](src/audio-cue.js) | Web Audio synth | Lightweight synthesized Clave & Conga cues and off-video beat previewer. |
 | [src/storage.js](src/storage.js) | Local persistence | Browser IndexedDB primary store (`clavepad-v1`) with `localStorage` fallback and profile persistence. |
-| [src/songs.js](src/songs.js) | Preset seed data | 4 preloaded real Salsa YouTube tracks with `[示範範本]` demo templates (including `OYtHvS7n7ic`, which serves as a real `UNPLAYABLE` fallback test case). |
+| [src/songs.js](src/songs.js) | Preset seed data | 4 preloaded real Salsa YouTube tracks with `[示範範本]` demo templates (including `OYtHvS7n7ic`, which returned `UNPLAYABLE` in the VM check environment—may vary by region/IP—serving as a fallback test case). |
 | [src/app.js](src/app.js) | UI controller | Dual-engine playback (YouTube IFrame + local `<audio>`/`<video>`), smooth clock loop, tapper, subtractive filters, Peek-to-Check, and `textContent`-safe DOM rendering. |
 | [src/style.css](src/style.css) | Stylesheet | Responsive layout and frosted-glass overlay styles. |
 | [tests/beat-engine.test.ts](tests/beat-engine.test.ts) | Unit tests | Tests for YouTube parsing, anchor interpolation, bridge flips, accent maps, and smooth clock. |
@@ -83,7 +83,7 @@ ClavePad has **zero runtime npm dependencies** and uses pure Vanilla ES Modules:
    - `son-clave`: `3-2` = `1, 2&, 4, 6, 7`; `2-3` = `2, 3, 5, 6&, 8`
    - `rumba-clave`: `3-2` = `1, 2&, 4&, 6, 7`; `2-3` = `2, 3, 5, 6&, 8&`
 3. **PLL-like Smooth Clock**: YouTube's `getCurrentTime()` updates at ~4–10 Hz. `createSmoothClock()` interpolates locally with `performance.now()` and `playbackRate`, gently correcting `< 280ms` drift by 25%, hard-snapping on `>= 280ms` seeks, and freezing immediately on pause/buffering.
-4. **Zero-Backend `#m=` Sharing & Security**: Uses native `CompressionStream('deflate-raw')` (`z1.` prefix, with `j1.` JSON Base64URL fallback), strict whitelist validation (rejecting `__proto__`, `constructor`, `prototype`, >512 KiB, >200 anchors, >500 notes/layer, >1000 chars/note), and `textContent`-only rendering to eliminate XSS.
+4. **Zero-Backend `#m=` Sharing & Security**: Uses native `CompressionStream('deflate-raw')` (`z1.` prefix, with `j1.` JSON Base64URL fallback), strict whitelist validation (rejecting `__proto__`, `constructor`, `prototype`, >512 KiB, >200 anchors, >20 layers, and >500 notes/layer, while truncating string fields like `text` to 1000 chars), and `textContent`-only rendering to eliminate XSS.
 
 ---
 

@@ -63,9 +63,9 @@
 
 ### 3. 零後端網址壓縮分享與非破壞性合併
 - `src/share-codec.js` 使用瀏覽器原生 `CompressionStream('deflate-raw')` ＋ Base64URL（前綴 `z1.`；不支援時自動回退純 JSON Base64URL `j1.`）把共筆壓進 `#m=...`。
-- 內建白名單驗證：拒絕 `__proto__`／`constructor`／`prototype`、超過 512 KiB、超過 200 個錨點、每層超過 500 則筆記、單則超過 1000 字元及無效區間。
+- 內建白名單驗證：拒絕 `__proto__`／`constructor`／`prototype`、超過 512 KiB、超過 200 個錨點、超過 20 個圖層、每層超過 500 則筆記及無效區間（文字欄位如 `text`/`title`/`author`/`id` 由 `cleanString` 截斷至上限，例如單則最多 1000 字元）。
 - 所有外部或使用者文字一律透過 `textContent` 渲染，杜絕 XSS。
-- 匯入採用分層非破壞性合併（`mergeDocuments`）：永不覆蓋或刪除本地學生筆記；重複匯入依 `note.id` 保持冪等；若同學的 `layer.id` 與本地衝突（例如同為 `student-local`），自動重新命名以保留雙方內容。
+- 匯入採用分層非破壞性合併（`mergeDocuments`）：永不覆蓋或刪除本地學生筆記；重複匯入依 `note.id` 保持冪等；若同學的 `student` 圖層 ID 與本地衝突（例如同為 `student-local`），自動重新命名以保留雙方內容。
 
 ### 4. 預載 4 首實測 YouTube 歌曲
 2026-12-29 從 VM 環境進行 oEmbed 與 embed 頁面實測（實際可嵌入狀況可能因台灣地區 IP 或版權設定不同）：
@@ -90,7 +90,7 @@ bun run build   # 打包靜態資產與 Cloudflare _headers 至 dist/
 
 白話說，這就像把已經裝箱的網頁放上全世界都連得到的免費書架，學生只要點網址就能開，不用再開著你自己的電腦。
 
-技術上，專案已附 [wrangler.jsonc](wrangler.jsonc) 與 [scripts/build.ts](scripts/build.ts)：執行 `bun run build` 只會輸出 `index.html`、`src/`、`LICENSE` 與 `dist/_headers`（含 YouTube 嵌入必須的 `Referrer-Policy: strict-origin-when-cross-origin`、`Content-Security-Policy`、`X-Content-Type-Options: nosniff` 與 `Permissions-Policy`），排除 `tests/` 與 `server.ts`。兩種部署方式擇一：
+技術上，專案已附 [wrangler.jsonc](wrangler.jsonc) 與 [scripts/build.ts](scripts/build.ts)：執行 `bun run build` 只會輸出 `index.html`、`src/`、`LICENSE` 與 `dist/_headers`（含 YouTube 嵌入必須的 `Referrer-Policy: strict-origin-when-cross-origin`、`Content-Security-Policy`、`X-Content-Type-Options: nosniff` 與 `Permissions-Policy`），排除 `tests/`、`server.ts`、文件與 `.github/`。兩種部署方式擇一：
 
 1. **CLI 部署**：設定 `CLOUDFLARE_API_TOKEN`（需具備 Edit Cloudflare Workers 權限）後執行：
    ```bash

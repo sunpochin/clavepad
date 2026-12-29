@@ -18,7 +18,7 @@
 ## 2. 安全與隱私邊界（Security & Privacy）
 
 - **杜絕 XSS**：所有外部匯入或使用者輸入文字（曲名、作者、筆記、ID、錯誤訊息）一律以 `textContent` 或安全 DOM 屬性渲染；禁止對不可信字串使用 `innerHTML`、`outerHTML` 或 `insertAdjacentHTML`。
-- **原型污染與輸入驗證**：外部 JSON 與 `#m=` 分享負載必須經過 [src/share-codec.js](src/share-codec.js) 的白名單驗證（拒絕 `__proto__`、`constructor`、`prototype`、循環參考及超限數量/長度）。
+- **原型污染與輸入驗證**：外部 JSON 與 `#m=` 分享負載必須經過 [src/share-codec.js](src/share-codec.js) 的白名單驗證（拒絕 `__proto__`、`constructor`、`prototype`、循環參考及超過上限的位元組／數量；字串欄位如 `text`/`title`/`author`/`id` 由 `cleanString` 截斷至長度上限）。
 - **CSP 與 YouTube Referrer**：維持 [scripts/build.ts](scripts/build.ts) 與 [server.ts](server.ts) 的 `Referrer-Policy: strict-origin-when-cross-origin`（避免 YouTube Error 153）及嚴格 `Content-Security-Policy` 白名單；不得任意放寬 `script-src` 或移除限制。
 - **隱私守則**：禁止將私人課程影片、學生錄影、真實個資、本機路徑或密鑰放進 Git、issue、PR、測試或公開附件；測試一律使用合成資料或公開 YouTube ID。
 
@@ -66,6 +66,6 @@
 > **白話說（小朋友也懂）**：寫程式的 AI 不能自己改完就自己蓋通過章！每一張 Open PR 都要找「另一個模型」像另一個同學幫忙挑錯（例如 Codex 或不同層級的 Gemini `pro`／`flash` 互相檢查），把挑出的問題都修好、重跑全部測試都亮綠燈；在人類明確授權可以一路合入時，就可以照順序排隊合進 `main`，不用卡在半路空等。
 
 - **獨立跨模型審查**：每張 Open PR 合併前須經不同於實作模型的審查者檢查（優先外部審查如 Codex；若遇 quota 不足或無外部審查，改由不同 Gemini 模型層級如 `pro` ↔ `flash` 互相獨立審查，並在 PR 留言註明實際審查模型、審查 commit SHA、發現項目與驗證證據）。
-- **零未解 Findings 原則**：所有 P0／P1／P2 有效 findings 必須先重現確認、修復並補上回歸測試（若判定誤報須留具體驗證理由），再由獨立審查者對最新 commit 覆核通過。
-- **授權合入閘門**：預設仍停在可審查 PR，未經明確授權不得合併；**當使用者於該次任務明確授權自動審查至合入**，應依「文件／CI → 獨立模組 → 共用介面」順序逐一 rebase 至最新 `main`、重跑 `bun test`、`bun run build`、`dist/` 隔離檢查與 `git diff --check`，確認零未解 findings 後以 squash 合併至 `main` 並刪除已合入分支。
+- **零未解 Findings 原則**：所有 P0／P1／P2 有效 findings 必須先重現確認並修復（程式／邏輯修改須補回歸測試；純文件／CI 設定修正改以對應檢查與人工核對代替；若判定誤報須留具體驗證理由），再由獨立審查者對最新 commit 覆核通過。
+- **授權合入閘門**：預設仍停在可審查 PR，未經明確授權不得合併；**當使用者於該次任務明確授權自動審查至合入**，應依「文件／CI → 獨立模組 → 共用介面」順序逐一 rebase 至最新 `main`、重跑 `bun test`、`bun run build`、`dist/` 隔離檢查與 `git diff --check`；若 rebase 過程涉及衝突解碼或實質 diff 變更，須對新的 rebased SHA 重新完成獨立覆核後，再以 squash 合併至 `main` 並刪除已合入分支。
 - **規則隨 Repo 保存**：上述規範固定寫入本檔並納入 Git，不依賴特定開發機（例如本機 Mac）的私人全域設定，確保遠端 VM 與所有環境行為一致。
