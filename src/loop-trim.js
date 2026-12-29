@@ -174,26 +174,39 @@ export function nudgeLoopPoint(loop, which, deltaMs, durationMs) {
 }
 
 /**
- * 尋找距離 `ms` 最近且不破壞 A/B 順序與最小間距的第 1 拍錨點。
+ * 尋找距離 `ms` 最近且不破壞 A/B 順序、最小間距與曲目長度上限的第 1 拍錨點。
  * 若找不到任何合法錨點，原樣回傳 `snapped: false` 與 `anchorIndex: -1`。
  * @param {number} ms
  * @param {Array<{ms:number, beats?:number, clave?:string}>} anchors
  * @param {number|null|undefined} otherBoundMs
  * @param {'a'|'b'} which
  * @param {number} [minGapMs]
+ * @param {number} [maxDurationMs]
  * @returns {{ms:number, anchorIndex:number, snapped:boolean}}
  */
-export function snapPointToNearestAnchor(ms, anchors, otherBoundMs, which, minGapMs = MIN_LOOP_GAP_MS) {
+export function snapPointToNearestAnchor(
+  ms,
+  anchors,
+  otherBoundMs,
+  which,
+  minGapMs = MIN_LOOP_GAP_MS,
+  maxDurationMs = Infinity,
+) {
   const normalized = normalizeAnchors(anchors);
   const safeMs = typeof ms === 'number' && Number.isFinite(ms) ? Math.max(0, Math.round(ms)) : 0;
   const gap = typeof minGapMs === 'number' && Number.isFinite(minGapMs) && minGapMs >= 0 ? minGapMs : MIN_LOOP_GAP_MS;
   const hasOther = typeof otherBoundMs === 'number' && Number.isFinite(otherBoundMs);
+  // 若已知正的有限曲目長度，先過濾超出 [0, Math.round(maxDurationMs)] 的錨點再選最近目標，
+  // 避免先選出超界錨點後被夾緊成「不是任何錨點」的片尾時間；直接跳過可保留 normalized 原索引。
+  const hasMaxDuration = typeof maxDurationMs === 'number' && Number.isFinite(maxDurationMs) && maxDurationMs > 0;
+  const maxMs = hasMaxDuration ? Math.round(maxDurationMs) : Infinity;
 
   let bestIndex = -1;
   let bestDist = Infinity;
 
   for (let i = 0; i < normalized.length; i++) {
     const candidateMs = normalized[i].ms;
+    if (candidateMs < 0 || candidateMs > maxMs) continue;
     const validOrder =
       !hasOther || (which === 'a' ? candidateMs <= otherBoundMs - gap : candidateMs >= otherBoundMs + gap);
     if (!validOrder) continue;

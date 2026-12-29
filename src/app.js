@@ -1038,13 +1038,21 @@ function snapLoopPointToAnchor(which) {
   const field = which === 'a' ? 'aMs' : 'bMs';
   const otherField = which === 'a' ? 'bMs' : 'aMs';
   const label = which === 'a' ? 'A' : 'B';
+  const durationMs = getTrackDurationMs();
   const baseMs = state.doc.loop[field] ?? getCurrentTimeMs();
-  const res = snapPointToNearestAnchor(baseMs, anchors, state.doc.loop[otherField], which);
+  // 先將實際曲目長度上限傳給吸附運算，避免選出片尾外錨點後再被夾緊到非錨點位置
+  const res = snapPointToNearestAnchor(
+    baseMs,
+    anchors,
+    state.doc.loop[otherField],
+    which,
+    MIN_LOOP_GAP_MS,
+    durationMs,
+  );
   if (!res.snapped) {
-    say(`找不到可讓 ${label} 點保持合法順序與間距（>= ${MIN_LOOP_GAP_MS} ms）的第 1 拍錨點。`);
+    say(`找不到位於曲目長度內且可讓 ${label} 點保持合法順序與間距（>= ${MIN_LOOP_GAP_MS} ms）的第 1 拍錨點。`);
     return;
   }
-  const durationMs = getTrackDurationMs();
   const clampedMs = Math.min(durationMs, res.ms);
   if (which === 'a' && state.doc.loop.bMs !== null && clampedMs > state.doc.loop.bMs - MIN_LOOP_GAP_MS) {
     say(`找不到可讓 A 點保持合法順序與間距（>= ${MIN_LOOP_GAP_MS} ms）的第 1 拍錨點。`);

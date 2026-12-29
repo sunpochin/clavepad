@@ -247,6 +247,57 @@ describe('snapPointToNearestAnchor', () => {
       snapped: false,
     });
   });
+
+  test('先過濾超過 maxDurationMs 的錨點再選最近目標，並保留 normalizeAnchors 原索引', () => {
+    const clipAnchors = [
+      { ms: 32_000, beats: 8, clave: '2-3' },
+      { ms: 10_000, beats: 8, clave: '2-3' },
+      { ms: 20_000, beats: 8, clave: '2-3' },
+    ];
+    // 30s 音檔下 B 在 29_000：若未先過濾，32_000（距離 3_000）會勝過 20_000（距離 9_000）並被夾緊成非錨點 30_000
+    expect(snapPointToNearestAnchor(29_000, clipAnchors, 10_000, 'b', MIN_LOOP_GAP_MS, 30_000)).toEqual({
+      ms: 20_000,
+      anchorIndex: 1,
+      snapped: true,
+    });
+    expect(snapPointToNearestAnchor(29_000, clipAnchors, null, 'b', MIN_LOOP_GAP_MS, 30_000)).toEqual({
+      ms: 20_000,
+      anchorIndex: 1,
+      snapped: true,
+    });
+
+    // 所有錨點皆超過 30_000 時不可硬選，必須回傳 snapped: false 與 anchorIndex: -1
+    const allBeyondAnchors = [
+      { ms: 32_000, beats: 8, clave: '2-3' },
+      { ms: 40_000, beats: 8, clave: '2-3' },
+    ];
+    expect(snapPointToNearestAnchor(29_000, allBeyondAnchors, null, 'b', MIN_LOOP_GAP_MS, 30_000)).toEqual({
+      ms: 29_000,
+      anchorIndex: -1,
+      snapped: false,
+    });
+
+    // maxDurationMs 會四捨五入比較（30_000.4 → 30_000），非正數或非有限數則不設上限
+    const boundaryAnchors = [
+      { ms: 30_000, beats: 8, clave: '2-3' },
+      { ms: 30_001, beats: 8, clave: '2-3' },
+    ];
+    expect(snapPointToNearestAnchor(30_001, boundaryAnchors, null, 'b', MIN_LOOP_GAP_MS, 30_000.4)).toEqual({
+      ms: 30_000,
+      anchorIndex: 0,
+      snapped: true,
+    });
+    expect(snapPointToNearestAnchor(29_000, clipAnchors, null, 'b', MIN_LOOP_GAP_MS, 0)).toEqual({
+      ms: 32_000,
+      anchorIndex: 2,
+      snapped: true,
+    });
+    expect(snapPointToNearestAnchor(29_000, clipAnchors, null, 'b', MIN_LOOP_GAP_MS, Number.NaN)).toEqual({
+      ms: 32_000,
+      anchorIndex: 2,
+      snapped: true,
+    });
+  });
 });
 
 describe('expandLoopByOnePhrase', () => {
