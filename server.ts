@@ -34,8 +34,14 @@ const HEADERS = {
   ].join('; '),
 };
 
-function resolveSafePath(pathname) {
-  const clean = pathname === '/' ? '/index.html' : pathname;
+const CLEAN_ROUTES: Record<string, string> = {
+  '/': '/index.html',
+  '/privacy': '/privacy.html',
+  '/terms': '/terms.html',
+};
+
+function resolveSafePath(pathname: string) {
+  const clean = CLEAN_ROUTES[pathname] || pathname;
   const full = path.resolve(ROOT, `.${clean}`);
   if (!full.startsWith(ROOT + path.sep) && full !== path.join(ROOT, 'index.html')) {
     return null;
@@ -57,11 +63,14 @@ const server = Bun.serve({
       return new Response('Not found', { status: 404, headers: HEADERS });
     }
     const ext = path.extname(filePath).toLowerCase();
+    const contentType = path.basename(filePath) === 'LICENSE'
+      ? 'text/plain; charset=utf-8'
+      : MIME[ext] || 'application/octet-stream';
     return new Response(file, {
       status: 200,
       headers: {
         ...HEADERS,
-        'Content-Type': MIME[ext] || 'application/octet-stream',
+        'Content-Type': contentType,
       },
     });
   },
