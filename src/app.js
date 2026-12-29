@@ -30,6 +30,17 @@ import {
 import { fetchCommunityBeatMap } from './catalog.js';
 import { createAudioCueEngine } from './audio-cue.js';
 import { FOOTWORK_MODES, getFootworkLegend, getFootworkMap } from './footwork.js';
+import {
+  expandLoopByOnePhrase,
+  formatTimeCentis,
+  MIN_LOOP_GAP_MS,
+  msToTrackRatio,
+  nudgeLoopPoint,
+  parseTimecodeMs,
+  ratioToTrackMs,
+  resolveTrackDurationMs,
+  snapPointToNearestAnchor,
+} from './loop-trim.js';
 import { loadDocument, loadProfile, saveDocument, saveProfile } from './storage.js';
 import { createBlankDocument, findPresetByVid, PRESET_SONGS } from './songs.js';
 import { getSafeSponsorUrl, SITE_CONFIG } from './site-config.js';
@@ -124,6 +135,12 @@ const state = {
   lastBigBeat: /** @type {string|null} */ (null),
   lastBigBeatClass: /** @type {string|null} */ (null),
   lastNoteEvalMs: /** @type {number|null} */ (null),
+  lastTrimPlayheadPct: '',
+  lastTrimDurationMs: 0,
+  lastFlagAPct: '',
+  lastFlagBPct: '',
+  lastRangeStyleKey: '',
+  draggingLoopFlag: /** @type {'a'|'b'|null} */ (null),
 };
 
 const els = {
@@ -179,6 +196,17 @@ const els = {
   speedDownBtn: /** @type {HTMLButtonElement} */ ($('speed-down-btn')),
   speedUpBtn: /** @type {HTMLButtonElement} */ ($('speed-up-btn')),
   speedResetBtn: /** @type {HTMLButtonElement} */ ($('speed-reset-btn')),
+  loopTrimPanel: $('loop-trim-panel'),
+  loopTrimTrack: $('loop-trim-track'),
+  loopTrimRange: $('loop-trim-range'),
+  loopTrimPlayhead: $('loop-trim-playhead'),
+  loopFlagA: /** @type {HTMLButtonElement} */ ($('loop-flag-a')),
+  loopFlagB: /** @type {HTMLButtonElement} */ ($('loop-flag-b')),
+  loopAInput: /** @type {HTMLInputElement} */ ($('loop-a-input')),
+  loopBInput: /** @type {HTMLInputElement} */ ($('loop-b-input')),
+  snapAAnchorBtn: /** @type {HTMLButtonElement} */ ($('snap-a-anchor-btn')),
+  snapBAnchorBtn: /** @type {HTMLButtonElement} */ ($('snap-b-anchor-btn')),
+  expandBPhraseBtn: /** @type {HTMLButtonElement} */ ($('expand-b-phrase-btn')),
   speedButtons: $('speed-buttons'),
   speedNote: $('speed-note'),
   claveDirBadge: $('clave-dir-badge'),
@@ -268,6 +296,23 @@ function getCurrentTimeMs() {
     return Math.round((els.localPlayer.currentTime || 0) * 1000);
   }
   return Math.round(smoothClock.read(performance.now()));
+}
+
+function getTrackDurationMs() {
+  let playerDurationMs = 0;
+  if (state.mode === 'local') {
+    const dur = els.localPlayer.duration;
+    if (Number.isFinite(dur) && dur > 0) playerDurationMs = dur * 1000;
+  } else if (state.ytReady && state.ytPlayer?.getDuration) {
+    try {
+      const dur = state.ytPlayer.getDuration();
+      if (Number.isFinite(dur) && dur > 0) playerDurationMs = dur * 1000;
+    } catch {
+      playerDurationMs = 0;
+    }
+  }
+  const presetDurationSec = findPresetByVid(state.doc?.vid)?.durationSec || 0;
+  return resolveTrackDurationMs(state.doc, playerDurationMs, presetDurationSec);
 }
 
 function seekToMs(ms) {
@@ -430,6 +475,7 @@ async function mountYouTubeVideo(vid, useStandardHost = false) {
         applyIframePrivacyAttrs(ev.target);
         updateAvailableYtRates();
         maybeRefreshTimelineForDuration();
+        renderLoopReadout();
         syncPlayButtonText();
       },
       onStateChange: (ev) => {
@@ -632,6 +678,11 @@ async function loadSongByVid(vid, opts = {}) {
   state.lastKnownPlayerDurationMs = 0;
   state.lastPlayheadPct = -1;
   closeTimelinePopover();
+  state.lastTrimPlayheadPct = '';
+  state.lastTrimDurationMs = 0;
+  state.lastFlagAPct = '';
+  state.lastFlagBPct = '';
+  state.lastRangeStyleKey = '';
   els.noteSubmitBtn.textContent = '加入筆記';
 
   els.songTitle.textContent = nextDoc.title;
@@ -874,6 +925,14 @@ function renderVisualizerMeta() {
   renderFootworkMeta();
 }
 
+function updateLoopPlayhead(timeMs, durationMs) {
+  const pct = `${(msToTrackRatio(timeMs, durationMs) * 100).toFixed(2)}%`;
+  if (pct !== state.lastTrimPlayheadPct) {
+    state.lastTrimPlayheadPct = pct;
+    els.loopTrimPlayhead.style.left = pct;
+  }
+}
+
 function renderLoopReadout() {
   const loop = state.doc?.loop || { aMs: null, bMs: null };
   const aTxt = loop.aMs !== null ? formatTimeMs(loop.aMs) : '—';
@@ -881,6 +940,183 @@ function renderLoopReadout() {
   els.loopReadout.textContent = loop.aMs !== null || loop.bMs !== null ? `${aTxt} → ${bTxt}` : '未設區間';
   els.toggleLoopBtn.setAttribute('aria-pressed', String(state.loopEnabled));
   els.toggleLoopBtn.textContent = state.loopEnabled ? '循環開' : '循環關';
+
+  const durationMs = getTrackDurationMs();
+  state.lastTrimDurationMs = durationMs;
+
+  // 使用者正在輸入時間碼時絕不覆寫欄位，避免打斷輸入或游標跳回結尾
+  if (document.activeElement !== els.loopAInput) {
+    const nextAVal = loop.aMs !== null ? formatTimeCentis(loop.aMs) : '';
+    if (els.loopAInput.value !== nextAVal) els.loopAInput.value = nextAVal;
+  }
+  if (document.activeElement !== els.loopBInput) {
+    const nextBVal = loop.bMs !== null ? formatTimeCentis(loop.bMs) : '';
+    if (els.loopBInput.value !== nextBVal) els.loopBInput.value = nextBVal;
+  }
+
+  const aUnset = loop.aMs === null;
+  const bUnset = loop.bMs === null;
+  els.loopFlagA.classList.toggle('is-unset', aUnset);
+  els.loopFlagB.classList.toggle('is-unset', bUnset);
+
+  const aRatio = aUnset ? 0 : msToTrackRatio(loop.aMs, durationMs);
+  const bRatio = bUnset ? 1 : msToTrackRatio(loop.bMs, durationMs);
+  const aPct = `${(aRatio * 100).toFixed(3)}%`;
+  const bPct = `${(bRatio * 100).toFixed(3)}%`;
+  if (aPct !== state.lastFlagAPct) {
+    state.lastFlagAPct = aPct;
+    els.loopFlagA.style.left = aPct;
+  }
+  if (bPct !== state.lastFlagBPct) {
+    state.lastFlagBPct = bPct;
+    els.loopFlagB.style.left = bPct;
+  }
+
+  const maxStr = String(durationMs);
+  els.loopFlagA.setAttribute('aria-valuemax', maxStr);
+  els.loopFlagA.setAttribute('aria-valuenow', String(aUnset ? 0 : loop.aMs));
+  els.loopFlagA.setAttribute('aria-valuetext', aUnset ? '未設定' : formatTimeCentis(loop.aMs));
+  els.loopFlagB.setAttribute('aria-valuemax', maxStr);
+  els.loopFlagB.setAttribute('aria-valuenow', String(bUnset ? durationMs : loop.bMs));
+  els.loopFlagB.setAttribute('aria-valuetext', bUnset ? '未設定' : formatTimeCentis(loop.bMs));
+
+  const hasValidRange = !aUnset && !bUnset && loop.bMs > loop.aMs;
+  if (hasValidRange) {
+    const leftPct = (aRatio * 100).toFixed(3);
+    const widthPct = (Math.max(0, bRatio - aRatio) * 100).toFixed(3);
+    const rangeKey = `${leftPct}:${widthPct}`;
+    if (rangeKey !== state.lastRangeStyleKey) {
+      state.lastRangeStyleKey = rangeKey;
+      els.loopTrimRange.style.left = `${leftPct}%`;
+      els.loopTrimRange.style.width = `${widthPct}%`;
+    }
+    els.loopTrimRange.hidden = false;
+    els.loopTrimRange.classList.toggle('is-loop-active', state.loopEnabled);
+  } else {
+    els.loopTrimRange.hidden = true;
+    state.lastRangeStyleKey = '';
+  }
+
+  updateLoopPlayhead(getCurrentTimeMs(), durationMs);
+}
+
+/**
+ * 精細微調循環起點 A 或終點 B，並寫回本機儲存。
+ * @param {'a'|'b'} which
+ * @param {number} deltaMs
+ */
+function applyLoopNudge(which, deltaMs) {
+  if (!state.doc) return;
+  const durationMs = getTrackDurationMs();
+  const next = nudgeLoopPoint(state.doc.loop, which, deltaMs, durationMs);
+  const field = which === 'a' ? 'aMs' : 'bMs';
+  const label = which === 'a' ? 'A' : 'B';
+  if (next.aMs === state.doc.loop.aMs && next.bMs === state.doc.loop.bMs) {
+    say(`已達循環 ${label} 點邊界（A/B 最小間距 ${MIN_LOOP_GAP_MS} ms）。`);
+    return;
+  }
+  state.doc.loop = next;
+  renderLoopReadout();
+  void persistCurrentDoc();
+  say(`已微調循環 ${label} 點至 ${formatTimeCentis(next[field])}。`);
+}
+
+/**
+ * 將循環起點 A 或終點 B 吸附至最近且不破壞順序的第 1 拍錨點。
+ * @param {'a'|'b'} which
+ */
+function snapLoopPointToAnchor(which) {
+  if (!state.doc) return;
+  const anchors = normalizeAnchors(state.doc.anchors || []);
+  if (anchors.length === 0) {
+    say('目前沒有第 1 拍錨點，請先展開「老師打拍工作區」點幾個第 1 拍。');
+    return;
+  }
+  const field = which === 'a' ? 'aMs' : 'bMs';
+  const otherField = which === 'a' ? 'bMs' : 'aMs';
+  const label = which === 'a' ? 'A' : 'B';
+  const baseMs = state.doc.loop[field] ?? getCurrentTimeMs();
+  const res = snapPointToNearestAnchor(baseMs, anchors, state.doc.loop[otherField], which);
+  if (!res.snapped) {
+    say(`找不到可讓 ${label} 點保持合法順序與間距（>= ${MIN_LOOP_GAP_MS} ms）的第 1 拍錨點。`);
+    return;
+  }
+  const durationMs = getTrackDurationMs();
+  const clampedMs = Math.min(durationMs, res.ms);
+  if (which === 'a' && state.doc.loop.bMs !== null && clampedMs > state.doc.loop.bMs - MIN_LOOP_GAP_MS) {
+    say(`找不到可讓 A 點保持合法順序與間距（>= ${MIN_LOOP_GAP_MS} ms）的第 1 拍錨點。`);
+    return;
+  }
+  if (which === 'b' && state.doc.loop.aMs !== null && clampedMs < state.doc.loop.aMs + MIN_LOOP_GAP_MS) {
+    say(`找不到可讓 B 點保持合法順序與間距（>= ${MIN_LOOP_GAP_MS} ms）的第 1 拍錨點。`);
+    return;
+  }
+  state.doc.loop = { ...state.doc.loop, [field]: clampedMs };
+  renderLoopReadout();
+  void persistCurrentDoc();
+  say(`已將循環 ${label} 點吸附至第 #${res.anchorIndex + 1} 錨點（${formatTimeCentis(clampedMs)}）。`);
+}
+
+/**
+ * 提交精細時間碼輸入框內容；驗證格式與 A/B 最小間距，不合法時以 polite 狀態列提示。
+ * @param {'a'|'b'} which
+ * @param {HTMLInputElement} inputEl
+ * @param {{restoreOnInvalid?:boolean}} [opts]
+ */
+function commitLoopInput(which, inputEl, { restoreOnInvalid = false } = {}) {
+  if (!state.doc) return;
+  const field = which === 'a' ? 'aMs' : 'bMs';
+  const label = which === 'a' ? 'A' : 'B';
+  const raw = inputEl.value.trim();
+  const currentMs = state.doc.loop[field];
+
+  if (!raw) {
+    if (currentMs === null) return;
+    state.doc.loop = { ...state.doc.loop, [field]: null };
+    state.loopEnabled = false;
+    renderLoopReadout();
+    void persistCurrentDoc();
+    say(`已清除循環${which === 'a' ? '起點 A' : '終點 B'}。`);
+    return;
+  }
+
+  const parsed = parseTimecodeMs(raw);
+  if (parsed === null) {
+    say(`${label} 點時間碼格式無效，請輸入如 1:04.25、64.25 或 1:04。`);
+    if (restoreOnInvalid) {
+      inputEl.value = currentMs !== null ? formatTimeCentis(currentMs) : '';
+    }
+    return;
+  }
+
+  const durationMs = getTrackDurationMs();
+  const clampedMs = Math.min(durationMs, Math.max(0, parsed));
+  if (which === 'a' && state.doc.loop.bMs !== null && clampedMs > state.doc.loop.bMs - MIN_LOOP_GAP_MS) {
+    say(`A 點必須早於 B 點至少 ${MIN_LOOP_GAP_MS} ms。`);
+    if (restoreOnInvalid) {
+      inputEl.value = currentMs !== null ? formatTimeCentis(currentMs) : '';
+    }
+    return;
+  }
+  if (which === 'b' && state.doc.loop.aMs !== null && clampedMs < state.doc.loop.aMs + MIN_LOOP_GAP_MS) {
+    say(`B 點必須晚於 A 點至少 ${MIN_LOOP_GAP_MS} ms。`);
+    if (restoreOnInvalid) {
+      inputEl.value = currentMs !== null ? formatTimeCentis(currentMs) : '';
+    }
+    return;
+  }
+
+  const formatted = formatTimeCentis(clampedMs);
+  if (clampedMs === currentMs) {
+    inputEl.value = formatted;
+    return;
+  }
+
+  state.doc.loop = { ...state.doc.loop, [field]: clampedMs };
+  inputEl.value = formatted;
+  renderLoopReadout();
+  void persistCurrentDoc();
+  say(`已將循環${which === 'a' ? '起點 A' : '終點 B'} 設為 ${formatted}${clampedMs !== parsed ? '（已夾緊至曲目長度）' : ''}。`);
 }
 
 /* ---------------- 橫向 8 拍時間軸視覺帶 ---------------- */
@@ -1480,6 +1716,13 @@ function renderClockFrame(timeMs) {
   if (!state.doc) return;
   syncTimelinePlayhead(timeMs);
 
+  const durationMs = getTrackDurationMs();
+  if (durationMs !== state.lastTrimDurationMs) {
+    renderLoopReadout();
+  } else {
+    updateLoopPlayhead(timeMs, durationMs);
+  }
+
   const beatTimeMs = timeMs + state.audioCueOffsetMs;
   const pos = evaluateBeatPosition(state.doc, beatTimeMs);
   const claveTypeLabel = pos.claveType === 'rumba' ? 'Rumba' : 'Son';
@@ -1860,6 +2103,10 @@ function bindEvents() {
       renderSpeedButtons();
     }
   });
+  els.localPlayer.addEventListener('loadedmetadata', () => {
+    if (state.mode !== 'local') return;
+    renderLoopReadout();
+  });
 
   // 細緻播放速度滑桿與微調按鈕
   els.speedSlider.addEventListener('input', () => {
@@ -1974,6 +2221,148 @@ function bindEvents() {
     renderTimelineBar();
     void persistCurrentDoc();
     say('已清除 A-B 區間。');
+  });
+
+  // A-B 精細微調面板：軌道點擊跳轉、旗子 Pointer Capture 拖曳與方向鍵微調
+  els.loopTrimTrack.addEventListener('click', (ev) => {
+    const target = /** @type {HTMLElement | null} */ (ev.target);
+    if (target?.closest('.loop-flag')) return;
+    const rect = els.loopTrimTrack.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = (ev.clientX - rect.left) / rect.width;
+    seekToMs(ratioToTrackMs(ratio, getTrackDurationMs()));
+  });
+
+  /**
+   * 綁定單支 A/B 旗子的指標拖曳（支援滑鼠與觸控）與方向鍵微調。
+   * @param {HTMLButtonElement} flagEl
+   * @param {'a'|'b'} which
+   */
+  const bindLoopFlag = (flagEl, which) => {
+    let trackRect = /** @type {DOMRect|null} */ (null);
+    let dragDurationMs = 0;
+    let didMove = false;
+    let activePointerId = /** @type {number|null} */ (null);
+
+    const field = which === 'a' ? 'aMs' : 'bMs';
+    const label = which === 'a' ? 'A' : 'B';
+
+    const finishDrag = () => {
+      if (activePointerId === null) return;
+      activePointerId = null;
+      trackRect = null;
+      state.draggingLoopFlag = null;
+      flagEl.classList.remove('is-dragging');
+      if (didMove && state.doc?.loop?.[field] !== null) {
+        didMove = false;
+        void persistCurrentDoc();
+        say(`已拖曳循環 ${label} 點至 ${formatTimeCentis(state.doc.loop[field])}。`);
+      } else {
+        didMove = false;
+      }
+    };
+
+    flagEl.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0 || !state.doc) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      flagEl.focus({ preventScroll: true });
+      trackRect = els.loopTrimTrack.getBoundingClientRect();
+      dragDurationMs = getTrackDurationMs();
+      activePointerId = ev.pointerId;
+      didMove = false;
+      state.draggingLoopFlag = which;
+      flagEl.classList.add('is-dragging');
+      try {
+        flagEl.setPointerCapture(ev.pointerId);
+      } catch {
+        /* 忽略不支援 setPointerCapture 的模擬環境 */
+      }
+    });
+
+    flagEl.addEventListener('pointermove', (ev) => {
+      if (activePointerId !== ev.pointerId || !trackRect || !state.doc) return;
+      if (trackRect.width <= 0) return;
+      const ratio = (ev.clientX - trackRect.left) / trackRect.width;
+      const targetMs = ratioToTrackMs(ratio, dragDurationMs);
+      const draft = { ...state.doc.loop, [field]: targetMs };
+      const next = nudgeLoopPoint(draft, which, 0, dragDurationMs);
+      if (next.aMs !== state.doc.loop.aMs || next.bMs !== state.doc.loop.bMs) {
+        state.doc.loop = next;
+        didMove = true;
+        renderLoopReadout();
+      }
+    });
+
+    flagEl.addEventListener('pointerup', finishDrag);
+    flagEl.addEventListener('pointercancel', finishDrag);
+    flagEl.addEventListener('lostpointercapture', finishDrag);
+
+    flagEl.addEventListener('keydown', (ev) => {
+      if (ev.ctrlKey || ev.metaKey) return;
+      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+      ev.preventDefault();
+      // 方向鍵步進：預設 ±1s、Shift ±50ms 細聽起音、Alt ±5s 快速跨段
+      const step = ev.shiftKey ? 50 : ev.altKey ? 5000 : 1000;
+      const deltaMs = ev.key === 'ArrowLeft' ? -step : step;
+      applyLoopNudge(which, deltaMs);
+    });
+  };
+
+  bindLoopFlag(els.loopFlagA, 'a');
+  bindLoopFlag(els.loopFlagB, 'b');
+
+  // 時間碼輸入框：IME 安全 Enter 與 blur 提交
+  /**
+   * @param {HTMLInputElement} inputEl
+   * @param {'a'|'b'} which
+   */
+  const bindLoopInput = (inputEl, which) => {
+    inputEl.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Enter') return;
+      ev.preventDefault();
+      // 阻擋中文／日文組字確認 Enter 誤觸（含 Safari keyCode 229 回退）
+      if (ev.isComposing || ev.keyCode === 229) return;
+      commitLoopInput(which, inputEl, { restoreOnInvalid: false });
+    });
+    inputEl.addEventListener('blur', () => {
+      commitLoopInput(which, inputEl, { restoreOnInvalid: true });
+    });
+  };
+
+  bindLoopInput(els.loopAInput, 'a');
+  bindLoopInput(els.loopBInput, 'b');
+
+  // 微調按鈕（±1s、±0.1s）
+  for (const btn of els.loopTrimPanel.querySelectorAll('[data-loop-target][data-delta-ms]')) {
+    btn.addEventListener('click', () => {
+      const target = btn.getAttribute('data-loop-target') === 'b' ? 'b' : 'a';
+      const deltaMs = Number(btn.getAttribute('data-delta-ms')) || 0;
+      applyLoopNudge(target, deltaMs);
+    });
+  }
+
+  // 吸附最近第 1 拍錨點與 +1 句（8 拍）
+  els.snapAAnchorBtn.addEventListener('click', () => snapLoopPointToAnchor('a'));
+  els.snapBAnchorBtn.addEventListener('click', () => snapLoopPointToAnchor('b'));
+  els.expandBPhraseBtn.addEventListener('click', () => {
+    if (!state.doc) return;
+    const durationMs = getTrackDurationMs();
+    const next = expandLoopByOnePhrase(
+      state.doc.loop,
+      state.doc.anchors || [],
+      state.doc.fallbackBpm,
+      durationMs,
+    );
+    const nextA = next.aMs ?? 0;
+    if (next.bMs === state.doc.loop.bMs && nextA === state.doc.loop.aMs) {
+      say('B 點已達曲目結尾，無法再往後擴展 1 句。');
+      return;
+    }
+    state.doc.loop = { aMs: nextA, bMs: next.bMs };
+    renderLoopReadout();
+    void persistCurrentDoc();
+    say(`已將循環終點 B 往後擴展 1 句（8 拍）至 ${formatTimeCentis(next.bMs)}。`);
   });
 
   // 教學濾鏡

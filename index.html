@@ -172,6 +172,70 @@
             </div>
           </div>
 
+          <!-- A-B 循環精細微調軌道與時間碼面板 -->
+          <div id="loop-trim-panel" class="loop-trim-panel" role="group" aria-label="A-B 循環精細微調">
+            <div class="loop-trim-track-wrap">
+              <div id="loop-trim-track" class="loop-trim-track">
+                <div class="loop-trim-rail" aria-hidden="true"></div>
+                <div id="loop-trim-range" class="loop-trim-range" hidden aria-hidden="true"></div>
+                <div id="loop-trim-playhead" class="loop-trim-playhead" aria-hidden="true"></div>
+                <button
+                  type="button"
+                  id="loop-flag-a"
+                  class="loop-flag loop-flag-a is-unset"
+                  role="slider"
+                  aria-label="循環起點 A（可拖曳，聚焦後用左右方向鍵微調 1 秒、Shift 0.05 秒、Alt 5 秒）"
+                  aria-valuemin="0"
+                  aria-valuemax="60000"
+                  aria-valuenow="0"
+                  aria-valuetext="未設定"
+                >
+                  <span aria-hidden="true">A</span>
+                </button>
+                <button
+                  type="button"
+                  id="loop-flag-b"
+                  class="loop-flag loop-flag-b is-unset"
+                  role="slider"
+                  aria-label="循環終點 B（可拖曳，聚焦後用左右方向鍵微調 1 秒、Shift 0.05 秒、Alt 5 秒）"
+                  aria-valuemin="0"
+                  aria-valuemax="60000"
+                  aria-valuenow="60000"
+                  aria-valuetext="未設定"
+                >
+                  <span aria-hidden="true">B</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="loop-trim-rows">
+              <div class="loop-trim-row">
+                <label for="loop-a-input" class="loop-trim-label loop-trim-label-a">A</label>
+                <input id="loop-a-input" class="loop-timecode-input" type="text" inputmode="decimal" placeholder="0:00.00" autocomplete="off" spellcheck="false" aria-label="循環起點 A 時間碼">
+                <div class="loop-nudge-group" role="group" aria-label="微調 A 點">
+                  <button type="button" class="loop-nudge-btn" data-loop-target="a" data-delta-ms="-1000">-1s</button>
+                  <button type="button" class="loop-nudge-btn" data-loop-target="a" data-delta-ms="-100">-0.1s</button>
+                  <button type="button" class="loop-nudge-btn" data-loop-target="a" data-delta-ms="100">+0.1s</button>
+                  <button type="button" class="loop-nudge-btn" data-loop-target="a" data-delta-ms="1000">+1s</button>
+                </div>
+                <button type="button" id="snap-a-anchor-btn" class="loop-trim-btn">吸第 1 拍</button>
+              </div>
+
+              <div class="loop-trim-row">
+                <label for="loop-b-input" class="loop-trim-label loop-trim-label-b">B</label>
+                <input id="loop-b-input" class="loop-timecode-input" type="text" inputmode="decimal" placeholder="0:00.00" autocomplete="off" spellcheck="false" aria-label="循環終點 B 時間碼">
+                <div class="loop-nudge-group" role="group" aria-label="微調 B 點">
+                  <button type="button" class="loop-nudge-btn" data-loop-target="b" data-delta-ms="-1000">-1s</button>
+                  <button type="button" class="loop-nudge-btn" data-loop-target="b" data-delta-ms="-100">-0.1s</button>
+                  <button type="button" class="loop-nudge-btn" data-loop-target="b" data-delta-ms="100">+0.1s</button>
+                  <button type="button" class="loop-nudge-btn" data-loop-target="b" data-delta-ms="1000">+1s</button>
+                </div>
+                <button type="button" id="snap-b-anchor-btn" class="loop-trim-btn">吸第 1 拍</button>
+                <button type="button" id="expand-b-phrase-btn" class="loop-trim-btn">+1句</button>
+              </div>
+            </div>
+          </div>
+
           <div class="speed-bar" role="region" aria-label="播放速度控制">
             <div class="speed-slider-row">
               <label for="speed-slider" class="speed-label">播放速度</label>
