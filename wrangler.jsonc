@@ -1,0 +1,8 @@
+// 檔案用途：Cloudflare Workers Static Assets 靜態部署與預覽設定。所在層：部署設定。主要關聯：scripts/build.ts、package.json。
+{
+  "name": "clavepad",
+  "compatibility_date": "2026-12-29",
+  "build": { "command": "bun run build" },
+  "assets": { "directory": "./dist" },
+  "previews": {}
+}

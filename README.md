@@ -78,6 +78,19 @@
 僅需安裝 [Bun](https://bun.sh/)（無須 `npm install`）：
 
 ```bash
-bun test      # 執行純邏輯與分享編解碼單元測試
-bun run dev   # 啟動本地靜態伺服器（預設 http://localhost:4173）
+bun test        # 執行純邏輯與分享編解碼單元測試
+bun run dev     # 啟動本地靜態伺服器（預設 http://localhost:4173）
+bun run build   # 打包靜態資產與 Cloudflare _headers 至 dist/
 ```
+
+## 部署到 Cloudflare（Workers Static Assets）
+
+白話說，這就像把已經裝箱的網頁放上全世界都連得到的免費書架，學生只要點網址就能開，不用再開著你自己的電腦。
+
+技術上，專案已附 [wrangler.jsonc](wrangler.jsonc) 與 [scripts/build.ts](scripts/build.ts)：執行 `bun run build` 只會輸出 `index.html`、`src/`、`LICENSE` 與 `dist/_headers`（含 YouTube 嵌入必須的 `Referrer-Policy: strict-origin-when-cross-origin`、`Content-Security-Policy`、`X-Content-Type-Options: nosniff` 與 `Permissions-Policy`），排除 `tests/` 與 `server.ts`。兩種部署方式擇一：
+
+1. **CLI 部署**：設定 `CLOUDFLARE_API_TOKEN`（需具備 Edit Cloudflare Workers 權限）後執行：
+   ```bash
+   bun run deploy:cf
+   ```
+2. **Git 自動部署（免提供 Token）**：將本專案推上獨立 GitHub repo 後，在 Cloudflare Dashboard 連接該 repo（Workers Builds 會自動讀取 `wrangler.jsonc` 執行 `bun run build` 並發布 `./dist`）。
