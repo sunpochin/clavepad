@@ -3,6 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   buildInstantStampNote,
+  buildInstantStampResult,
   decideTagChipAction,
   DEFAULT_STAMP_LABELS,
 } from '../src/quick-stamp.js';
@@ -97,5 +98,39 @@ describe('buildInstantStampNote', () => {
     expect(() => buildInstantStampNote({ tag: 'conga', startMs: Number.NEGATIVE_INFINITY })).toThrow();
     expect(() => buildInstantStampNote({ tag: 'conga', startMs: '1000' as any })).toThrow();
     expect(() => buildInstantStampNote({ tag: 'conga', startMs: null as any })).toThrow();
+  });
+});
+
+describe('buildInstantStampResult', () => {
+  test('以 C 快捷鍵秒標 conga 或其他標籤時，完全保留進行中的草稿／編輯標籤', () => {
+    for (const draftTag of ALLOWED_TAGS) {
+      const formState = { selectedTag: draftTag };
+      const result = buildInstantStampResult({
+        stampTag: 'conga',
+        draftTag: formState.selectedTag,
+        startMs: 24500,
+        id: `stamp-${draftTag}`,
+        nowIso: '2026-12-29T15:10:00.000Z',
+      });
+
+      expect(result.note.tag).toBe('conga');
+      expect(result.note.text).toBe(DEFAULT_STAMP_LABELS.conga);
+      expect(result.draftTag).toBe(draftTag);
+      expect(formState.selectedTag).toBe(draftTag);
+    }
+
+    const crossOverride = buildInstantStampResult({
+      stampTag: 'break',
+      draftTag: 'move',
+      startMs: 8000,
+    });
+    expect(crossOverride.note.tag).toBe('break');
+    expect(crossOverride.draftTag).toBe('move');
+  });
+
+  test('draftTag 缺失或不在白名單內時安全回退為 conga，且不污染原型鏈', () => {
+    expect(buildInstantStampResult({ stampTag: 'clave', draftTag: undefined, startMs: 1000 }).draftTag).toBe('conga');
+    expect(buildInstantStampResult({ stampTag: 'clave', draftTag: '__proto__', startMs: 1000 }).draftTag).toBe('conga');
+    expect(buildInstantStampResult({ stampTag: 'clave', draftTag: 'invalid', startMs: 1000 }).draftTag).toBe('conga');
   });
 });

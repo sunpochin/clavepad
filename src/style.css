@@ -276,6 +276,8 @@
     border-color: var(--accent-downbeat);
     color: var(--accent-downbeat);
     font-weight: 700;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .undo-stamp-btn:hover {
@@ -383,7 +385,7 @@
 
   /* 觸控裝置加大點擊熱區 */
   @media (pointer: coarse) {
-    .btn, .filter-btn, .tag-chip, .chip-btn {
+    .btn, .filter-btn, .tag-chip, .chip-btn, .undo-stamp-btn {
       min-block-size: 44px;
     }
   }

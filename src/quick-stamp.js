@@ -68,3 +68,25 @@ export function buildInstantStampNote(params) {
     updatedAt,
   };
 }
+
+/**
+ * 建構一鍵秒標結果，並確保秒標標籤（stampTag）與表單草稿／編輯中的標籤（draftTag）彼此獨立。
+ * 避免使用者透過 C 快捷鍵或一鍵秒標時，覆寫正在撰寫或編輯筆記的表單標籤而造成送出時分類靜默切換。
+ * @param {{ stampTag: string, draftTag?: string, startMs: number, id?: string, nowIso?: string }} params
+ * @returns {{ note: InstantStampNote, draftTag: string }}
+ */
+export function buildInstantStampResult(params) {
+  const note = buildInstantStampNote({
+    tag: params?.stampTag,
+    startMs: params?.startMs,
+    id: params?.id,
+    nowIso: params?.nowIso,
+  });
+  const preservedDraftTag = typeof params?.draftTag === 'string' && Object.hasOwn(DEFAULT_STAMP_LABELS, params.draftTag)
+    ? params.draftTag
+    : 'conga';
+  return {
+    note,
+    draftTag: preservedDraftTag,
+  };
+}

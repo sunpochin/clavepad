@@ -22,7 +22,7 @@ import { fetchCommunityBeatMap } from './catalog.js';
 import { createAudioCueEngine } from './audio-cue.js';
 import { loadDocument, loadProfile, saveDocument, saveProfile } from './storage.js';
 import { createBlankDocument, findPresetByVid, PRESET_SONGS } from './songs.js';
-import { buildInstantStampNote, decideTagChipAction } from './quick-stamp.js';
+import { buildInstantStampResult, decideTagChipAction } from './quick-stamp.js';
 
 const LOCAL_SPEEDS = [0.5, 0.75, 0.85, 1, 1.25];
 const TAG_LABELS = { conga: 'Conga', clave: 'Clave', move: '動作', break: '斷拍', tip: '提醒' };
@@ -505,6 +505,11 @@ async function loadSongByVid(vid, opts = {}) {
   state.editingNote = null;
   state.lastInstantStamp = null;
   state.pulsingNoteId = null;
+  if (state.pulseTimerId) {
+    // 切換曲目時取消尚未結束的脈動計時器，避免延遲清除到新曲目的高亮狀態
+    clearTimeout(state.pulseTimerId);
+    state.pulseTimerId = 0;
+  }
   state.lastCueKey = '';
   state.lastPaintedStep = -2;
   state.loopEnabled = false;
@@ -642,6 +647,14 @@ function renderIdentityUi() {
     els.unlockTeacherCheckbox.checked = false;
   }
   const writingTeacher = isTeacher && state.unlockTeacher;
+  if (!writingTeacher && state.editingNote) {
+    const editingLayer = state.doc?.layers?.find((l) => l.id === state.editingNote.layerId);
+    if (editingLayer?.role === 'teacher') {
+      // 切換為學生或鎖回老師層時中止老師筆記編輯，避免繞過唯讀保護
+      state.editingNote = null;
+      els.noteSubmitBtn.textContent = '加入筆記';
+    }
+  }
   els.noteTargetHint.textContent = writingTeacher
     ? `將寫入：老師教學層（${state.profile.author || '老師'}）`
     : `將寫入：我的筆記層（學生：${state.profile.author || '我'}）`;
@@ -828,6 +841,14 @@ function renderNotesList(activeTimeMs = getCurrentTimeMs()) {
         layer.notes = layer.notes.filter((n) => n.id !== note.id);
         if (state.lastInstantStamp?.noteId === note.id) {
           state.lastInstantStamp = null;
+        }
+        if (state.editingNote && state.editingNote.layerId === layer.id && state.editingNote.noteId === note.id) {
+          // 刪除正在編輯的筆記時必須退出編輯模式，避免表單按鈕與標籤膠囊仍誤判為編輯中
+          state.editingNote = null;
+          els.noteSubmitBtn.textContent = '加入筆記';
+        }
+        if (state.pulsingNoteId === note.id) {
+          state.pulsingNoteId = null;
         }
         renderLayerFilterOptions();
         renderNotesList();
@@ -1434,14 +1455,19 @@ function bindEvents() {
   const stampInstantNote = (tag) => {
     if (!state.doc) return;
     const startMs = getCurrentTimeMs();
-    const newNote = buildInstantStampNote({ tag, startMs });
+    // 刻意與表單的 state.selectedTag 分離且不重繪 tag picker：
+    // 按 C 快捷鍵或一鍵秒標時不可覆寫使用者正在編輯／草稿中的標籤，避免送出表單時分類靜默切回 'conga'
+    const { note: newNote, draftTag } = buildInstantStampResult({
+      stampTag: tag,
+      draftTag: state.selectedTag,
+      startMs,
+    });
+    state.selectedTag = draftTag;
     const targetLayer = getOrCreateWritableLayer();
     targetLayer.notes.push(newNote);
     targetLayer.notes.sort((a, b) => a.startMs - b.startMs);
 
-    state.selectedTag = newNote.tag;
     state.lastInstantStamp = { layerId: targetLayer.id, noteId: newNote.id };
-    renderTagPicker();
     renderLayerFilterOptions();
     renderNotesList(startMs);
     triggerStampPulse(newNote.id);
