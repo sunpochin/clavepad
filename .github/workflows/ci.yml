@@ -27,6 +27,9 @@ jobs:
       - name: Run unit tests
         run: bun test
 
+      - name: Validate CC0 catalog
+        run: bun run check:catalog
+
       - name: Build static bundle
         run: bun run build
 
@@ -38,12 +41,14 @@ jobs:
           test -f dist/LICENSE
           test -f dist/_headers
           test -d dist/src
+          test -d dist/catalog
+          test ! -e dist/catalog/README.md
 
           for entry in dist/* dist/.[!.]* dist/..?*; do
             [ -e "$entry" ] || continue
             name="$(basename "$entry")"
             case "$name" in
-              index.html|handout.html|LICENSE|_headers|src) ;;
+              index.html|handout.html|LICENSE|_headers|src|catalog) ;;
               *)
                 echo "ERROR: Unexpected non-runtime entry found in dist/: dist/$name"
                 exit 1

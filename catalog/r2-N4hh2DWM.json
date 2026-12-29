@@ -1,0 +1,50 @@
+{
+  "v": 1,
+  "vid": "r2-N4hh2DWM",
+  "title": "Maite Hontelé - Nochecita ft. Herencia de Timbiquí",
+  "claveType": "son",
+  "fallbackBpm": 162,
+  "loop": {
+    "aMs": 16000,
+    "bMs": 32000
+  },
+  "anchors": [
+    {
+      "ms": 16000,
+      "beats": 8,
+      "clave": "2-3"
+    },
+    {
+      "ms": 18963,
+      "beats": 8,
+      "clave": "2-3"
+    },
+    {
+      "ms": 21926,
+      "beats": 8,
+      "clave": "2-3"
+    }
+  ],
+  "layers": [
+    {
+      "id": "teacher-default",
+      "role": "teacher",
+      "author": "社群範本",
+      "notes": [
+        {
+          "id": "mh-t1",
+          "startMs": 16000,
+          "endMs": 24889,
+          "tag": "tip",
+          "text": "[社群範本][示範範本] 同名曲《Nochecita》不同編曲！可對照前首 Calle Vapor 感受節奏氛圍差異。"
+        },
+        {
+          "id": "mh-t2",
+          "startMs": 21926,
+          "tag": "clave",
+          "text": "[社群範本][示範範本] 實際標記時請用下方「點第 1 拍 (T)」跟著歌曲真正的第一拍重設錨點。"
+        }
+      ]
+    }
+  ]
+}
