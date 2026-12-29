@@ -60,3 +60,12 @@
 - `pro / medium` — cross-module UI/state sync, browser extensions, static data pipelines & security boundaries（跨模組 UI/狀態同步、瀏覽器擴充套件、靜態資料管線與安全邊界）
 - `pro / high` — high-risk A/V sync, architecture refactors, race conditions or data recovery（高風險影音同步、架構重構、競態條件或資料救援）
 - `人工 / 真機` — physical devices, iOS Safari, or residential network QA that remote VMs cannot replace（實體手機、iOS Safari 或住宅網路環境實測，遠端 VM 無法取代）
+
+## 6. 跨模型互相審查與合入規則（Cross-Model Review & Merge Protocol）
+
+> **白話說（小朋友也懂）**：寫程式的 AI 不能自己改完就自己蓋通過章！每一張 Open PR 都要找「另一個模型」像另一個同學幫忙挑錯（例如 Codex 或不同層級的 Gemini `pro`／`flash` 互相檢查），把挑出的問題都修好、重跑全部測試都亮綠燈；在人類明確授權可以一路合入時，就可以照順序排隊合進 `main`，不用卡在半路空等。
+
+- **獨立跨模型審查**：每張 Open PR 合併前須經不同於實作模型的審查者檢查（優先外部審查如 Codex；若遇 quota 不足或無外部審查，改由不同 Gemini 模型層級如 `pro` ↔ `flash` 互相獨立審查，並在 PR 留言註明實際審查模型、審查 commit SHA、發現項目與驗證證據）。
+- **零未解 Findings 原則**：所有 P0／P1／P2 有效 findings 必須先重現確認、修復並補上回歸測試（若判定誤報須留具體驗證理由），再由獨立審查者對最新 commit 覆核通過。
+- **授權合入閘門**：預設仍停在可審查 PR，未經明確授權不得合併；**當使用者於該次任務明確授權自動審查至合入**，應依「文件／CI → 獨立模組 → 共用介面」順序逐一 rebase 至最新 `main`、重跑 `bun test`、`bun run build`、`dist/` 隔離檢查與 `git diff --check`，確認零未解 findings 後以 squash 合併至 `main` 並刪除已合入分支。
+- **規則隨 Repo 保存**：上述規範固定寫入本檔並納入 Git，不依賴特定開發機（例如本機 Mac）的私人全域設定，確保遠端 VM 與所有環境行為一致。

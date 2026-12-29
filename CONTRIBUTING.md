@@ -66,6 +66,7 @@ We welcome AI-assisted contributions when reviewed carefully by a human:
 - **Mandatory AI Issue Title Rule**: When filing AI-triaged or AI-generated issues, follow the repository convention in [AGENTS.md](AGENTS.md):
   `[AI: 廠商 / 模型] [建議: <模型層級> / <推理強度>] <原有優先級與摘要>`
   (For example: `[AI: Google / Gemini] [建議: flash / medium] [P1][UX] ...`).
+- **Cross-Model Review & Authorized Merge Protocol**: See Section 6 of [AGENTS.md](AGENTS.md) for the repo-tracked independent cross-model review (`pro` ↔ `flash` / Codex) and authorized sequential merge rules.
 
 ---
 
