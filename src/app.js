@@ -1,4 +1,4 @@
-/* 檔案用途：ClavePad 主互動控制器（YouTube／本機雙引擎播放、平滑時鐘、減法視覺、盲聽遮罩、時間軸視覺帶、打拍器與三層共筆）。所在層：Web 控制器。主要關聯：beat-engine.js、timeline-bar.js、share-codec.js、catalog.js、quick-stamp.js、audio-cue.js、storage.js、songs.js。 */
+/* 檔案用途：ClavePad 主互動控制器（YouTube／本機雙引擎播放、平滑時鐘、減法視覺、腳步對照、盲聽遮罩、時間軸視覺帶、打拍器與三層共筆）。所在層：Web 控制器。主要關聯：beat-engine.js、footwork.js、timeline-bar.js、share-codec.js、catalog.js、quick-stamp.js、audio-cue.js、storage.js、songs.js。 */
 
 import {
   clampBpm,
@@ -29,6 +29,7 @@ import {
 } from './share-codec.js';
 import { fetchCommunityBeatMap } from './catalog.js';
 import { createAudioCueEngine } from './audio-cue.js';
+import { FOOTWORK_MODES, getFootworkLegend, getFootworkMap } from './footwork.js';
 import { loadDocument, loadProfile, saveDocument, saveProfile } from './storage.js';
 import { createBlankDocument, findPresetByVid, PRESET_SONGS } from './songs.js';
 import { getSafeSponsorUrl, SITE_CONFIG } from './site-config.js';
@@ -79,6 +80,8 @@ const state = {
   isPlaying: false,
   lastCueKey: '',
   lastPaintedStep: -2,
+  lastPaintedPhraseBeats: 8,
+  lastPreviewStep: -1,
   lastActiveNoteIds: '',
   editingNote: /** @type {{layerId:string, noteId:string}|null} */ (null),
   lastInstantStamp: /** @type {{layerId:string, noteId:string}|null} */ (null),
@@ -171,6 +174,9 @@ const els = {
   beatLegendText: $('beat-legend-text'),
   beatRangeHint: $('beat-range-hint'),
   beatGrid: $('beat-grid'),
+  footworkGuide: $('footwork-guide'),
+  footworkRow: $('footwork-row'),
+  footworkLegendText: $('footwork-legend-text'),
   blindVeil: /** @type {HTMLButtonElement} */ ($('blind-veil')),
   audioCueToggle: /** @type {HTMLInputElement} */ ($('audio-cue-toggle')),
   audioCueVolume: /** @type {HTMLInputElement} */ ($('audio-cue-volume')),
@@ -558,6 +564,7 @@ async function loadSongByVid(vid, opts = {}) {
   }
   state.lastCueKey = '';
   state.lastPaintedStep = -2;
+  state.lastPaintedPhraseBeats = 8;
   state.loopEnabled = false;
   state.lastKnownPlayerDurationMs = 0;
   state.lastPlayheadPct = -1;
@@ -663,6 +670,76 @@ function renderBeatGrid(activeStep = -1, claveDir = '3-2') {
   els.beatGrid.replaceChildren(...cells);
 }
 
+function renderFootworkRow(activeStep = -1, phraseBeats = 8) {
+  const fw = getFootworkMap(state.profile.footworkMode, phraseBeats);
+  if (fw.mode === 'off' || fw.beats.length === 0) {
+    els.footworkRow.replaceChildren();
+    return;
+  }
+
+  // 半拍網格 0..15 對應整拍 1..8（0,1 -> 第 1 拍；2,3 -> 第 2 拍）
+  const activeBeat = activeStep >= 0 ? Math.floor(activeStep / 2) + 1 : -1;
+  const cells = fw.beats.map((b) => {
+    const div = document.createElement('div');
+    const classes = ['footwork-cell'];
+    if (b.inactive) {
+      classes.push('is-bridge-off');
+    } else if (b.action === 'pause') {
+      classes.push('is-pause');
+    } else {
+      classes.push('is-step');
+    }
+    if (b.isBreak && !b.inactive) classes.push('is-break');
+    if (!b.inactive && b.beat === activeBeat) classes.push('is-current');
+    div.className = classes.join(' ');
+    div.setAttribute('role', 'listitem');
+    if (b.inactive) div.setAttribute('aria-disabled', 'true');
+
+    const labelParts = [`第 ${b.beat} 拍`];
+    if (b.inactive) {
+      labelParts.push('4 拍過門停用');
+    } else {
+      labelParts.push(b.stepLabel);
+      if (b.isBreak) labelParts.push('Break 轉向');
+      if (b.percussionLabel) labelParts.push(`對齊 ${b.percussionLabel}`);
+    }
+    const ariaSummary = labelParts.join('：');
+    div.setAttribute('aria-label', ariaSummary);
+    div.title = ariaSummary;
+
+    const beatNum = document.createElement('span');
+    beatNum.className = 'footwork-beat';
+    beatNum.textContent = String(b.beat);
+
+    const action = document.createElement('span');
+    action.className = 'footwork-action';
+    action.textContent = b.stepLabel;
+
+    div.append(beatNum, action);
+
+    if (b.percussionCue) {
+      const cue = document.createElement('span');
+      cue.className = `footwork-cue footwork-cue-${b.percussionCue}`;
+      cue.textContent = b.percussionCue === 'slap' ? 'Slap' : 'Open';
+      div.appendChild(cue);
+    }
+
+    return div;
+  });
+
+  els.footworkRow.replaceChildren(...cells);
+}
+
+function renderFootworkMeta() {
+  const mode = FOOTWORK_MODES.includes(state.profile.footworkMode) ? state.profile.footworkMode : 'off';
+  for (const btn of document.querySelectorAll('.footwork-btn')) {
+    const m = btn.getAttribute('data-footwork');
+    btn.setAttribute('aria-pressed', String(m === mode));
+  }
+  els.footworkGuide.hidden = mode === 'off';
+  els.footworkLegendText.textContent = getFootworkLegend(mode);
+}
+
 function renderVisualizerMeta() {
   for (const btn of document.querySelectorAll('.filter-btn')) {
     const f = btn.getAttribute('data-filter');
@@ -672,6 +749,7 @@ function renderVisualizerMeta() {
   els.blindToggleBtn.setAttribute('aria-pressed', String(state.blindEnabled));
   els.blindVeil.hidden = !state.blindEnabled;
   els.blindVeil.classList.toggle('is-peeking', state.peeking);
+  renderFootworkMeta();
 }
 
 function renderLoopReadout() {
@@ -729,8 +807,9 @@ function invalidateClockDisplayCache() {
   state.lastBigBeat = null;
   state.lastBigBeatClass = null;
   state.lastNoteEvalMs = null;
-  // 試聽拍型會直接重繪 beatGrid 而不更新 lastPaintedStep，失效時同步歸位才能確保切回分頁後立即畫回真實媒體拍點
+  // 試聽拍型會直接重繪 beatGrid 與 footworkRow，失效時同步歸位才能確保切回分頁後立即畫回真實媒體拍點與樂句拍數
   state.lastPaintedStep = -2;
+  state.lastPaintedPhraseBeats = -1;
 }
 
 function getTimelineHitTargetPx() {
@@ -1305,15 +1384,19 @@ function renderClockFrame(timeMs) {
 
   if (!pos.hasAnchors) {
     nextRangeHint = '尚未設定節拍錨點。展開下方「老師打拍工作區」點幾下第 1 拍吧。';
-    if (state.lastPaintedStep !== -1) {
+    if (state.lastPaintedStep !== -1 || state.lastPaintedPhraseBeats !== 8) {
       state.lastPaintedStep = -1;
+      state.lastPaintedPhraseBeats = 8;
       renderBeatGrid(-1, '3-2');
+      renderFootworkRow(-1, 8);
     }
   } else if (pos.outOfRange) {
     nextRangeHint = '目前不在已標記的 20–40 秒樂句範圍內（可按「上 8 拍」或「設循環」回到精華段）。';
-    if (state.lastPaintedStep !== -1) {
+    if (state.lastPaintedStep !== -1 || state.lastPaintedPhraseBeats !== pos.phraseBeats) {
       state.lastPaintedStep = -1;
+      state.lastPaintedPhraseBeats = pos.phraseBeats;
       renderBeatGrid(-1, pos.clave);
+      renderFootworkRow(-1, pos.phraseBeats);
     }
   } else {
     nextBigBeat = pos.stepLabel;
@@ -1321,9 +1404,15 @@ function renderClockFrame(timeMs) {
     const activeCell = accents[pos.subStep];
     nextBigBeatClass = `big-count${activeCell?.primary ? ` accent-${activeCell.primary}` : ''}`;
 
-    if (state.lastPaintedStep !== pos.subStep || !els.beatGrid.children.length) {
+    if (
+      state.lastPaintedStep !== pos.subStep ||
+      state.lastPaintedPhraseBeats !== pos.phraseBeats ||
+      !els.beatGrid.children.length
+    ) {
       state.lastPaintedStep = pos.subStep;
+      state.lastPaintedPhraseBeats = pos.phraseBeats;
       renderBeatGrid(pos.subStep, pos.clave);
+      renderFootworkRow(pos.subStep, pos.phraseBeats);
     }
 
     if (state.isPlaying && state.audioCueEnabled) {
@@ -1425,6 +1514,7 @@ function stopPatternPreview() {
     return;
   }
   cueEngine.stopPreview();
+  state.lastPreviewStep = -1;
   els.patternPreviewBtn.setAttribute('aria-pressed', 'false');
   els.patternPreviewBtn.textContent = '試聽拍型';
   invalidateClockDisplayCache();
@@ -1453,14 +1543,17 @@ function togglePatternPreview() {
     getClaveType: () => state.doc?.claveType || 'son',
     getClaveDir: () => previewClave,
     onStep: (step) => {
+      state.lastPreviewStep = step;
       const accents = getAccentMap(state.filter, state.doc?.claveType || 'son', previewClave);
       const cell = accents[step];
       els.bigBeatNumber.textContent = cell?.label || '—';
       els.bigBeatNumber.className = `big-count${cell?.primary ? ` accent-${cell.primary}` : ''}`;
       renderBeatGrid(step, previewClave);
+      renderFootworkRow(step, 8);
     },
     onStop: () => {
       stopPreviewFn = null;
+      state.lastPreviewStep = -1;
       els.patternPreviewBtn.setAttribute('aria-pressed', 'false');
       els.patternPreviewBtn.textContent = '試聽拍型';
       invalidateClockDisplayCache();
@@ -1742,6 +1835,29 @@ function bindEvents() {
       state.lastPaintedStep = -2;
       renderVisualizerMeta();
       renderClockFrame(getCurrentTimeMs());
+    });
+  }
+
+  // 腳步對照切換（LA On1 / NY On2 / 關閉）
+  const FOOTWORK_SAY = {
+    off: '已關閉腳步對照。',
+    on1: '已開啟 LA On1 腳步對照（1-2-3 前踩、5-6-7 後踩，4 與 8 暫停）。',
+    on2: '已開啟 NY On2 腳步對照（2-3-4 / 6-7-8，2/6 對齊 Conga Slap、4/8 對齊 Open）。',
+  };
+  for (const btn of document.querySelectorAll('.footwork-btn')) {
+    btn.addEventListener('click', () => {
+      const next = btn.getAttribute('data-footwork') || 'off';
+      const safeMode = FOOTWORK_MODES.includes(/** @type {any} */ (next)) ? /** @type {'off'|'on1'|'on2'} */ (next) : 'off';
+      state.profile.footworkMode = safeMode;
+      saveProfile(state.profile);
+      state.lastPaintedStep = -2;
+      renderFootworkMeta();
+      if (cueEngine.isPreviewing()) {
+        renderFootworkRow(state.lastPreviewStep, 8);
+      } else {
+        renderClockFrame(getCurrentTimeMs());
+      }
+      say(FOOTWORK_SAY[safeMode]);
     });
   }
 
