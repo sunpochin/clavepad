@@ -1,4 +1,4 @@
-/* 檔案用途：ClavePad 主互動控制器（YouTube／本機雙引擎播放、平滑時鐘、減法視覺、盲聽遮罩、打拍器與三層共筆）。所在層：Web 控制器。主要關聯：beat-engine.js、share-codec.js、catalog.js、audio-cue.js、storage.js、songs.js。 */
+/* 檔案用途：ClavePad 主互動控制器（YouTube／本機雙引擎播放、平滑時鐘、減法視覺、盲聽遮罩、時間軸視覺帶、打拍器與三層共筆）。所在層：Web 控制器。主要關聯：beat-engine.js、timeline-bar.js、share-codec.js、catalog.js、quick-stamp.js、audio-cue.js、storage.js、songs.js。 */
 
 import {
   clampBpm,
@@ -11,6 +11,13 @@ import {
   parseTimeString,
   parseYouTubeId,
 } from './beat-engine.js';
+import {
+  buildTimelineModel,
+  computeTimelineDurationMs,
+  msToTimelinePct,
+  pctToTimelineMs,
+  resolveNoteLoopRange,
+} from './timeline-bar.js';
 import {
   decodeSharePayload,
   encodeSharePayload,
@@ -86,6 +93,10 @@ const state = {
   catalogAbortController: /** @type {AbortController|null} */ (null),
   catalogSuggestion: /** @type {any} */ (null),
   dismissedCatalogVids: new Set(),
+  timelineDurationMs: 30_000,
+  lastKnownPlayerDurationMs: 0,
+  selectedTimelineNoteId: /** @type {string|null} */ (null),
+  lastPlayheadPct: -1,
 };
 
 const els = {
@@ -114,6 +125,20 @@ const els = {
   catalogDismissBtn: /** @type {HTMLButtonElement} */ ($('catalog-dismiss-btn')),
   ytMount: $('yt-player-mount'),
   localPlayer: /** @type {HTMLVideoElement} */ ($('local-media-player')),
+  miniTimelineWrap: $('mini-timeline-wrap'),
+  miniTimelineBar: $('mini-timeline-bar'),
+  timelineSegments: $('timeline-segments'),
+  timelineLoopSpan: $('timeline-loop-span'),
+  timelineNoteRange: $('timeline-note-range'),
+  timelinePlayhead: $('timeline-playhead'),
+  timelineMarkers: $('timeline-markers'),
+  timelineFilterBadge: $('timeline-filter-badge'),
+  timelineDurationReadout: $('timeline-duration-readout'),
+  timelinePopover: $('timeline-popover'),
+  timelinePopoverMeta: $('timeline-popover-meta'),
+  timelinePopoverText: $('timeline-popover-text'),
+  timelinePopoverLoopBtn: /** @type {HTMLButtonElement} */ ($('timeline-popover-loop-btn')),
+  timelinePopoverClose: /** @type {HTMLButtonElement} */ ($('timeline-popover-close')),
   playPauseBtn: /** @type {HTMLButtonElement} */ ($('play-pause-btn')),
   prevPhraseBtn: /** @type {HTMLButtonElement} */ ($('prev-phrase-btn')),
   currentTimeOut: $('current-time-readout'),
@@ -362,6 +387,7 @@ async function mountYouTubeVideo(vid, useStandardHost = false) {
         state.ytReady = true;
         applyIframePrivacyAttrs(ev.target);
         updateAvailableYtRates();
+        maybeRefreshTimelineForDuration();
         syncPlayButtonText();
       },
       onStateChange: (ev) => {
@@ -380,6 +406,7 @@ async function mountYouTubeVideo(vid, useStandardHost = false) {
           smoothClock.setPlaying(false, nowPerf, state.playbackRate);
           smoothClock.reset(tMs);
         }
+        maybeRefreshTimelineForDuration();
         syncPlayButtonText();
       },
       onPlaybackRateChange: (ev) => {
@@ -437,7 +464,9 @@ function mountLocalMedia(file) {
   els.engineBadge.className = 'badge badge-local';
   els.songSubtitle.textContent = `已掛載本機檔：${file.name}（保留目前共筆、支援 0.85× 與無縫 A-B 循環）`;
   state.availableRates = LOCAL_SPEEDS;
+  state.lastKnownPlayerDurationMs = 0;
   renderSpeedButtons();
+  renderTimelineBar();
   say(`已切換至本機音檔「${file.name}」，可自由使用 0.85× 與無縫 A-B 循環。`);
 }
 
@@ -513,6 +542,9 @@ async function loadSongByVid(vid, opts = {}) {
   state.lastCueKey = '';
   state.lastPaintedStep = -2;
   state.loopEnabled = false;
+  state.lastKnownPlayerDurationMs = 0;
+  state.lastPlayheadPct = -1;
+  closeTimelinePopover();
   els.noteSubmitBtn.textContent = '加入筆記';
 
   els.songTitle.textContent = nextDoc.title;
@@ -632,6 +664,193 @@ function renderLoopReadout() {
   els.loopReadout.textContent = loop.aMs !== null || loop.bMs !== null ? `${aTxt} → ${bTxt}` : '未設區間';
   els.toggleLoopBtn.setAttribute('aria-pressed', String(state.loopEnabled));
   els.toggleLoopBtn.textContent = state.loopEnabled ? '循環開' : '循環關';
+}
+
+/* ---------------- 橫向 8 拍時間軸視覺帶 ---------------- */
+
+function getPlayerDurationMs() {
+  if (state.mode === 'local') {
+    const dur = els.localPlayer.duration;
+    return typeof dur === 'number' && Number.isFinite(dur) && dur > 0 ? Math.round(dur * 1000) : 0;
+  }
+  if (state.mode === 'youtube' && state.ytReady && typeof state.ytPlayer?.getDuration === 'function') {
+    const dur = state.ytPlayer.getDuration();
+    return typeof dur === 'number' && Number.isFinite(dur) && dur > 0 ? Math.round(dur * 1000) : 0;
+  }
+  return 0;
+}
+
+function getPresetDurationSec() {
+  return findPresetByVid(state.doc?.vid)?.durationSec || 0;
+}
+
+function maybeRefreshTimelineForDuration() {
+  const nextDur = getPlayerDurationMs();
+  if (nextDur !== state.lastKnownPlayerDurationMs) {
+    state.lastKnownPlayerDurationMs = nextDur;
+    renderTimelineBar();
+  }
+}
+
+function applyLoopRange(aMs, bMs, message) {
+  state.doc.loop = { aMs, bMs };
+  state.loopEnabled = true;
+  renderLoopReadout();
+  renderTimelineBar();
+  seekToMs(aMs);
+  void persistCurrentDoc();
+  if (message) say(message);
+}
+
+function syncTimelinePlayhead(timeMs) {
+  const pct = msToTimelinePct(timeMs, state.timelineDurationMs);
+  // 暫停或極小變化時略過寫入，減少每幀無意義的樣式更新
+  if (Math.abs(pct - state.lastPlayheadPct) < 0.0002) return;
+  state.lastPlayheadPct = pct;
+  els.timelinePlayhead.style.setProperty('--playhead-pct', pct.toFixed(5));
+}
+
+function laneTopPct(lane, laneCount) {
+  if (laneCount <= 1) return 50;
+  if (laneCount === 2) return lane === 0 ? 34 : 66;
+  return lane === 0 ? 24 : lane === 1 ? 50 : 76;
+}
+
+function syncTimelineMarkerSelectionUi() {
+  for (const btn of els.timelineMarkers.querySelectorAll('.timeline-marker')) {
+    const selected = btn.getAttribute('data-note-id') === state.selectedTimelineNoteId;
+    btn.classList.toggle('is-selected', selected);
+    btn.setAttribute('aria-pressed', String(selected));
+  }
+}
+
+function renderTimelineNoteRange(marker) {
+  if (!marker || marker.endPct === null || marker.endPct <= marker.startPct) {
+    els.timelineNoteRange.hidden = true;
+    return;
+  }
+  els.timelineNoteRange.hidden = false;
+  els.timelineNoteRange.dataset.role = marker.role;
+  els.timelineNoteRange.style.left = `${marker.startPct * 100}%`;
+  els.timelineNoteRange.style.width = `${(marker.endPct - marker.startPct) * 100}%`;
+}
+
+function openTimelinePopover(marker) {
+  state.selectedTimelineNoteId = marker.id;
+  const roleLabel = marker.role === 'teacher' ? '老師' : '學生';
+  const tagLabel = TAG_LABELS[marker.tag] || marker.tag;
+  const rangeText = marker.endMs !== null
+    ? `${formatTimeMs(marker.startMs)}–${formatTimeMs(marker.endMs)}`
+    : formatTimeMs(marker.startMs);
+
+  els.timelinePopoverMeta.textContent = `${rangeText} · ${roleLabel}（${marker.author}）· ${tagLabel}`;
+  els.timelinePopoverText.textContent = marker.text;
+  els.timelinePopover.hidden = false;
+  renderTimelineNoteRange(marker);
+  syncTimelineMarkerSelectionUi();
+}
+
+function closeTimelinePopover(restoreFocus = false) {
+  const prevId = state.selectedTimelineNoteId;
+  const focusWasInside = els.timelinePopover.contains(document.activeElement);
+  state.selectedTimelineNoteId = null;
+  els.timelinePopover.hidden = true;
+  els.timelineNoteRange.hidden = true;
+  syncTimelineMarkerSelectionUi();
+  if (restoreFocus && focusWasInside && prevId) {
+    const targetBtn = [...els.timelineMarkers.querySelectorAll('.timeline-marker')]
+      .find((el) => el.getAttribute('data-note-id') === prevId);
+    if (targetBtn instanceof HTMLElement) targetBtn.focus();
+  }
+}
+
+function formatNoteLoopMessage(note, range) {
+  const isRanged = typeof note?.endMs === 'number' && Number.isFinite(note.endMs) && note.endMs > note.startMs;
+  const sourceLabel = isRanged ? '筆記區間' : '所屬樂句／預設 8 秒';
+  return `已依${sourceLabel}設定 A-B 循環：${formatTimeMs(range.aMs)} → ${formatTimeMs(range.bMs)}`;
+}
+
+function renderTimelineBar() {
+  if (!state.doc) return;
+  const playerDur = getPlayerDurationMs();
+  state.lastKnownPlayerDurationMs = playerDur;
+  const totalDurationMs = computeTimelineDurationMs(state.doc, playerDur, getPresetDurationSec());
+  state.timelineDurationMs = totalDurationMs;
+  // 總長度可能改變，重置快取確保播放針重新對齊
+  state.lastPlayheadPct = -1;
+
+  const model = buildTimelineModel(state.doc, totalDurationMs, {
+    layerFilter: state.layerFilter,
+    tagFilter: state.tagFilter,
+  });
+
+  els.timelineDurationReadout.textContent = formatTimeMs(totalDurationMs);
+  els.timelineFilterBadge.hidden = state.layerFilter === 'all' && state.tagFilter === 'all';
+
+  const segNodes = model.segments.map((seg) => {
+    const div = document.createElement('div');
+    div.className = `timeline-seg timeline-seg-${seg.beats}${seg.extrapolated ? ' is-extrapolated' : ''}`;
+    div.style.left = `${seg.startPct * 100}%`;
+    div.style.width = `${seg.widthPct * 100}%`;
+    if (seg.beats === 4 && seg.widthPct >= 0.035) {
+      const label = document.createElement('span');
+      label.className = 'timeline-seg-label';
+      label.textContent = '4';
+      div.append(label);
+    }
+    return div;
+  });
+  els.timelineSegments.replaceChildren(...segNodes);
+
+  if (model.loop) {
+    els.timelineLoopSpan.hidden = false;
+    els.timelineLoopSpan.dataset.enabled = String(state.loopEnabled);
+    els.timelineLoopSpan.style.left = `${model.loop.aPct * 100}%`;
+    els.timelineLoopSpan.style.width = `${Math.max(0, model.loop.bPct - model.loop.aPct) * 100}%`;
+  } else {
+    els.timelineLoopSpan.hidden = true;
+  }
+
+  let selectedMarker = null;
+  const markerNodes = model.markers.map((marker) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    const isSelected = marker.id === state.selectedTimelineNoteId;
+    if (isSelected) selectedMarker = marker;
+    btn.className = `timeline-marker timeline-marker-${marker.role}${isSelected ? ' is-selected' : ''}`;
+    btn.dataset.noteId = marker.id;
+    btn.dataset.tag = marker.tag;
+    btn.setAttribute('aria-label', marker.label);
+    btn.setAttribute('aria-pressed', String(isSelected));
+    btn.title = marker.label;
+    btn.style.left = `${marker.startPct * 100}%`;
+    btn.style.top = `${laneTopPct(marker.lane, model.laneCount)}%`;
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (ev.shiftKey) {
+        const range = resolveNoteLoopRange(marker, state.doc, state.timelineDurationMs);
+        openTimelinePopover(marker);
+        applyLoopRange(range.aMs, range.bMs, formatNoteLoopMessage(marker, range));
+        return;
+      }
+      seekToMs(marker.startMs);
+      openTimelinePopover(marker);
+    });
+    return btn;
+  });
+  els.timelineMarkers.replaceChildren(...markerNodes);
+
+  if (state.selectedTimelineNoteId) {
+    if (selectedMarker) {
+      openTimelinePopover(selectedMarker);
+    } else {
+      closeTimelinePopover();
+    }
+  } else {
+    els.timelineNoteRange.hidden = true;
+  }
+
+  syncTimelinePlayhead(getCurrentTimeMs());
 }
 
 function renderIdentityUi() {
@@ -814,12 +1033,7 @@ function renderNotesList(activeTimeMs = getCurrentTimeMs()) {
       loopBtn.className = 'mini-btn';
       loopBtn.textContent = '循環這段';
       loopBtn.addEventListener('click', () => {
-        state.doc.loop = { aMs: note.startMs, bMs: note.endMs };
-        state.loopEnabled = true;
-        renderLoopReadout();
-        seekToMs(note.startMs);
-        void persistCurrentDoc();
-        say(`已設定 A-B 循環：${formatTimeMs(note.startMs)} → ${formatTimeMs(note.endMs)}`);
+        applyLoopRange(note.startMs, note.endMs, `已設定 A-B 循環：${formatTimeMs(note.startMs)} → ${formatTimeMs(note.endMs)}`);
       });
       actions.append(loopBtn);
     }
@@ -860,6 +1074,7 @@ function renderNotesList(activeTimeMs = getCurrentTimeMs()) {
         }
         renderLayerFilterOptions();
         renderNotesList();
+        renderTimelineBar();
         void persistCurrentDoc();
         say('已刪除該則筆記。');
       });
@@ -892,6 +1107,7 @@ function renderAllUi() {
   renderLayerFilterOptions();
   renderTagPicker();
   renderNotesList();
+  renderTimelineBar();
   renderClockFrame(getCurrentTimeMs());
 }
 
@@ -901,6 +1117,7 @@ function updateAnchors(nextAnchors, msg) {
   state.doc.anchors = normalizeAnchors(nextAnchors);
   state.lastCueKey = '';
   renderAnchorList();
+  renderTimelineBar();
   renderClockFrame(getCurrentTimeMs());
   void persistCurrentDoc();
   if (msg) say(msg);
@@ -963,6 +1180,7 @@ function removeAnchor(idx) {
 function renderClockFrame(timeMs) {
   els.currentTimeOut.textContent = formatTimeMs(timeMs);
   if (!state.doc) return;
+  syncTimelinePlayhead(timeMs);
 
   const beatTimeMs = timeMs + state.audioCueOffsetMs;
   const pos = evaluateBeatPosition(state.doc, beatTimeMs);
@@ -1218,6 +1436,7 @@ function bindEvents() {
       localLayer.author = state.profile.author;
       renderLayerFilterOptions();
       renderNotesList();
+      renderTimelineBar();
       void persistCurrentDoc();
     }
     renderIdentityUi();
@@ -1261,6 +1480,10 @@ function bindEvents() {
     say('已略過此曲的社群節拍底圖提示（本機筆記不受影響）。');
   });
 
+  els.localPlayer.addEventListener('loadedmetadata', () => {
+    if (state.mode !== 'local') return;
+    maybeRefreshTimelineForDuration();
+  });
   els.localPlayer.addEventListener('play', () => {
     if (state.mode !== 'local') return;
     stopPatternPreview();
@@ -1276,6 +1499,35 @@ function bindEvents() {
     if (state.mode !== 'local') return;
     state.isPlaying = false;
     syncPlayButtonText();
+  });
+
+  // 橫向時間軸視覺帶：點空白處跳轉，點圓點後的動作泡泡支援單手設 A-B 循環
+  els.miniTimelineBar.addEventListener('click', (ev) => {
+    const target = /** @type {HTMLElement | null} */ (ev.target);
+    if (target?.closest('.timeline-marker')) return;
+    const rect = els.miniTimelineBar.getBoundingClientRect();
+    const pct = (ev.clientX - rect.left) / Math.max(1, rect.width);
+    const ms = pctToTimelineMs(pct, state.timelineDurationMs);
+    closeTimelinePopover();
+    seekToMs(ms);
+  });
+  els.timelinePopoverClose.addEventListener('click', () => closeTimelinePopover(true));
+  els.timelinePopoverLoopBtn.addEventListener('click', () => {
+    if (!state.selectedTimelineNoteId) return;
+    const found = findNoteById(state.selectedTimelineNoteId);
+    if (!found) {
+      closeTimelinePopover();
+      return;
+    }
+    const range = resolveNoteLoopRange(found.note, state.doc, state.timelineDurationMs);
+    applyLoopRange(range.aMs, range.bMs, formatNoteLoopMessage(found.note, range));
+  });
+  document.addEventListener('click', (ev) => {
+    if (els.timelinePopover.hidden) return;
+    const target = /** @type {Node | null} */ (ev.target);
+    if (target && !els.miniTimelineWrap.contains(target)) {
+      closeTimelinePopover();
+    }
   });
 
   // 播停與 A-B 循環
@@ -1296,6 +1548,7 @@ function bindEvents() {
     const bMs = state.doc.loop.bMs !== null && state.doc.loop.bMs > ms ? state.doc.loop.bMs : null;
     state.doc.loop = { aMs: ms, bMs };
     renderLoopReadout();
+    renderTimelineBar();
     void persistCurrentDoc();
     say(`已設循環起點 A：${formatTimeMs(ms)}`);
   });
@@ -1309,6 +1562,7 @@ function bindEvents() {
     state.doc.loop = { aMs, bMs: ms };
     state.loopEnabled = true;
     renderLoopReadout();
+    renderTimelineBar();
     void persistCurrentDoc();
     say(`已設循環區間：${formatTimeMs(aMs)} → ${formatTimeMs(ms)}（循環已開啟）`);
   });
@@ -1319,12 +1573,14 @@ function bindEvents() {
     }
     state.loopEnabled = !state.loopEnabled;
     renderLoopReadout();
+    renderTimelineBar();
     say(state.loopEnabled ? 'A-B 循環已開啟。' : 'A-B 循環已關閉。');
   });
   els.clearLoopBtn.addEventListener('click', () => {
     state.doc.loop = { aMs: null, bMs: null };
     state.loopEnabled = false;
     renderLoopReadout();
+    renderTimelineBar();
     void persistCurrentDoc();
     say('已清除 A-B 區間。');
   });
@@ -1412,6 +1668,7 @@ function bindEvents() {
   els.fallbackBpmInput.addEventListener('change', () => {
     state.doc.fallbackBpm = clampBpm(Number(els.fallbackBpmInput.value));
     els.fallbackBpmInput.value = String(state.doc.fallbackBpm);
+    renderTimelineBar();
     renderClockFrame(getCurrentTimeMs());
     void persistCurrentDoc();
   });
@@ -1614,16 +1871,19 @@ function bindEvents() {
     els.noteEndInput.value = '';
     renderLayerFilterOptions();
     renderNotesList();
+    renderTimelineBar();
     void persistCurrentDoc();
   });
 
   els.layerFilterSelect.addEventListener('change', () => {
     state.layerFilter = els.layerFilterSelect.value;
     renderNotesList();
+    renderTimelineBar();
   });
   els.tagFilterSelect.addEventListener('change', () => {
     state.tagFilter = els.tagFilterSelect.value;
     renderNotesList();
+    renderTimelineBar();
   });
 
   // 分享與匯入 Modal
@@ -1727,6 +1987,10 @@ function bindEvents() {
   // 全域快捷鍵（輸入框內停用）
   document.addEventListener('keydown', (ev) => {
     if (ev.isComposing) return;
+    if (ev.key === 'Escape' && !els.shareDialog.open && !els.timelinePopover.hidden) {
+      closeTimelinePopover(true);
+      return;
+    }
     const target = /** @type {HTMLElement | null} */ (ev.target);
     if (
       target &&

@@ -114,6 +114,47 @@
             <video id="local-media-player" class="local-media" controls playsinline preload="metadata" hidden></video>
           </div>
 
+          <!-- 橫向 8 拍時間軸視覺帶（Mini Timeline Bar） -->
+          <div id="mini-timeline-wrap" class="mini-timeline-wrap">
+            <div class="mini-timeline-head">
+              <div class="mini-timeline-legend">
+                <span class="tl-legend-item"><span class="tl-swatch tl-swatch-8" aria-hidden="true"></span>8 拍</span>
+                <span class="tl-legend-item"><span class="tl-swatch tl-swatch-4" aria-hidden="true"></span>4 拍過門</span>
+                <span class="tl-legend-item"><span class="tl-dot-legend tl-dot-teacher" aria-hidden="true"></span>老師</span>
+                <span class="tl-legend-item"><span class="tl-dot-legend tl-dot-student" aria-hidden="true"></span>學生</span>
+                <span id="timeline-filter-badge" class="badge badge-warn" hidden>篩選中</span>
+              </div>
+              <span class="meta-mono mini-timeline-duration">總長 <span id="timeline-duration-readout">0:30.0</span></span>
+            </div>
+
+            <div
+              id="mini-timeline-bar"
+              class="mini-timeline-bar"
+              role="group"
+              aria-label="橫向樂句與筆記時間軸，點空白處跳轉，點圓點查看筆記或設為 A-B 循環"
+            >
+              <div class="timeline-track-layer" aria-hidden="true">
+                <div id="timeline-segments" class="timeline-segments"></div>
+                <div id="timeline-loop-span" class="timeline-loop-span" hidden></div>
+                <div id="timeline-note-range" class="timeline-note-range" hidden></div>
+                <div id="timeline-playhead" class="timeline-playhead"></div>
+              </div>
+              <div id="timeline-markers" class="timeline-markers"></div>
+            </div>
+
+            <div id="timeline-popover" class="timeline-popover" role="region" aria-label="時間軸筆記預覽" hidden>
+              <div class="timeline-popover-head">
+                <span id="timeline-popover-meta" class="timeline-popover-meta"></span>
+                <button type="button" id="timeline-popover-close" class="mini-btn" aria-label="關閉筆記預覽">關閉</button>
+              </div>
+              <p id="timeline-popover-text" class="timeline-popover-text"></p>
+              <div class="timeline-popover-actions">
+                <button type="button" id="timeline-popover-loop-btn" class="btn btn-primary">設為 A-B 循環</button>
+                <span class="hint-inline">桌面版按住 Shift 點圓點可直接設為循環</span>
+              </div>
+            </div>
+          </div>
+
           <!-- 播放與 A-B 循環大按鈕控制列 -->
           <div class="transport-bar">
             <div class="transport-main">
