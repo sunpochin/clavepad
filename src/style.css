@@ -1018,6 +1018,244 @@
     padding-inline: 0.35rem;
   }
 
+  /* A-B 循環精細微調軌道與時間碼控制區 */
+  .loop-trim-panel {
+    display: grid;
+    gap: 0.65rem;
+    padding: 0.65rem 0.75rem;
+    background: var(--bg-canvas);
+    border: 1px solid var(--line-hairline);
+    border-radius: var(--radius-md);
+  }
+
+  .loop-trim-track-wrap {
+    padding-inline: 0.65rem;
+  }
+
+  .loop-trim-track {
+    position: relative;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+  }
+
+  .loop-trim-rail {
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    height: 8px;
+    transform: translateY(-50%);
+    border-radius: var(--radius-pill);
+    background: var(--bg-inset);
+    border: 1px solid var(--line-strong);
+    pointer-events: none;
+  }
+
+  .loop-trim-range {
+    position: absolute;
+    top: 50%;
+    height: 10px;
+    transform: translateY(-50%);
+    border-radius: var(--radius-pill);
+    background: rgba(168, 94, 10, 0.28);
+    border: 1px solid var(--accent-conga);
+    pointer-events: none;
+  }
+
+  .loop-trim-range.is-loop-active {
+    background: rgba(200, 67, 38, 0.32);
+    border-color: var(--accent-downbeat);
+  }
+
+  .loop-trim-playhead {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    left: 0%;
+    width: 2px;
+    transform: translateX(-50%);
+    background: var(--ink-primary);
+    border-radius: 2px;
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  .loop-trim-playhead::before {
+    content: "";
+    position: absolute;
+    top: -2px;
+    left: 50%;
+    width: 7px;
+    height: 7px;
+    transform: translateX(-50%) rotate(45deg);
+    background: var(--ink-primary);
+  }
+
+  .loop-flag {
+    position: absolute;
+    top: 50%;
+    left: 0%;
+    z-index: 4;
+    display: grid;
+    place-items: center;
+    min-inline-size: 26px;
+    min-block-size: 26px;
+    padding: 0;
+    transform: translate(-50%, -50%);
+    border-radius: 8px;
+    border: 2px solid var(--bg-surface);
+    box-shadow: 0 2px 6px rgba(30, 24, 20, 0.25);
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    font-weight: 800;
+    line-height: 1;
+    color: #fffdf8;
+    cursor: grab;
+    /* Safari 尚未支援無前綴 user-select，須置於前以防止拖曳旗子時誤選文字 */
+    -webkit-user-select: none;
+    user-select: none;
+    touch-action: none;
+    transition: transform 90ms ease, opacity 120ms ease;
+  }
+
+  .loop-flag-a {
+    background: var(--accent-downbeat);
+  }
+
+  .loop-flag-b {
+    background: var(--accent-clave);
+    left: 100%;
+  }
+
+  .loop-flag.is-unset {
+    opacity: 0.55;
+    border-style: dashed;
+  }
+
+  .loop-flag.is-dragging {
+    cursor: grabbing;
+    z-index: 6;
+    transform: translate(-50%, -50%) scale(1.08);
+  }
+
+  .loop-flag:focus-visible {
+    /* 使用高對比深墨外框，避免與 A 旗紅褐色背景混在一起 */
+    outline: 3px solid var(--ink-primary);
+    outline-offset: 2px;
+    z-index: 7;
+  }
+
+  .loop-trim-rows {
+    display: grid;
+    gap: 0.45rem;
+  }
+
+  .loop-trim-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .loop-trim-label {
+    display: inline-grid;
+    place-items: center;
+    min-inline-size: 1.5rem;
+    min-block-size: 1.5rem;
+    border-radius: 6px;
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    font-weight: 800;
+    color: #fffdf8;
+  }
+
+  .loop-trim-label-a {
+    background: var(--accent-downbeat);
+  }
+
+  .loop-trim-label-b {
+    background: var(--accent-clave);
+  }
+
+  .loop-timecode-input {
+    width: 5.5rem;
+    padding: 0.28rem 0.42rem;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    background: var(--bg-surface);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.82rem;
+    text-align: center;
+  }
+
+  .loop-nudge-group {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+  }
+
+  .loop-nudge-btn,
+  .loop-trim-btn {
+    padding: 0.24rem 0.48rem;
+    min-block-size: 30px;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    background: var(--bg-surface);
+    color: var(--ink-primary);
+    font-size: 0.76rem;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+
+  .loop-nudge-btn {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .loop-trim-btn {
+    background: var(--bg-subtle);
+    border-color: var(--line-hairline);
+  }
+
+  .loop-nudge-btn:hover,
+  .loop-trim-btn:hover {
+    background: var(--bg-inset);
+    border-color: var(--ink-secondary);
+  }
+
+  @media (pointer: coarse) {
+    .loop-trim-track {
+      height: 52px;
+    }
+
+    .loop-trim-track-wrap {
+      padding-inline: 1.375rem;
+    }
+
+    .loop-flag {
+      min-inline-size: 44px;
+      min-block-size: 44px;
+      font-size: 0.85rem;
+    }
+
+    .loop-nudge-btn,
+    .loop-trim-btn {
+      min-inline-size: 44px;
+      min-block-size: 44px;
+      padding-inline: 0.55rem;
+    }
+
+    .loop-timecode-input {
+      min-block-size: 44px;
+      width: 6rem;
+    }
+  }
+
   .speed-bar {
     display: grid;
     gap: 0.45rem;

@@ -82,6 +82,10 @@
 - **雙引擎誠實回報**：本機音檔啟用 `preservesPitch`（含 `webkitPreservesPitch`／`mozPreservesPitch` 檢查）提供連續 `0.05×` 微調；YouTube IFrame API 僅接受離散檔位，滑桿可連續移動避免鍵盤方向鍵卡住，並由 `<output>`、`aria-valuetext` 與提示列誠實回報請求值與實際貼齊檔位，同時把實際倍速同步至 `smoothClock`。
 - **原生滑桿樣式與回退**：`<input type="range" id="speed-slider">` 分離 WebKit 與 Firefox 偽元素規則，透過 CSS `progress()` 計算軌道填滿比例並提供 `@supports not` `calc()` 與 JS `--attr-min`／`--attr-max`／`--control-value` 回退，軌道與背景維持 >= 3:1 對比。
 
+### 6. A/B 循環點精細微調（`src/loop-trim.js`）
+- **白話說（小朋友也懂）**：以前設循環起點跟終點只能憑感覺按，差 0.1 秒整個 8 拍聽起來就卡卡的。現在播放器下面多了一條軌道與兩支可拖曳的小旗子（A 與 B），還能按 `-1s / -0.1s / +0.1s / +1s` 微調、直接打精準時間（例如 `1:04.25`），或按「吸第 1 拍」自動貼齊老師標好的第 1 拍、「+1句」往後多包一個 8 拍。
+- **技術實作與取捨**：純運算邏輯抽離至零 DOM 相依的 `src/loop-trim.js`（不更動 `src/share-codec.js` v1 schema），支援 `formatTimeCentis`（`m:ss.cc`）、嚴格 `parseTimecodeMs`（阻擋負數與秒數 `>= 60`）、`resolveTrackDurationMs`（已知媒體長度直接使用實際值，未載入時才回退估計值與 `60_000ms` 保底防除以 0）、`MIN_LOOP_GAP_MS = 200` 最小間距夾緊且絕不輸出 `aMs >= bMs`、`snapPointToNearestAnchor`（先過濾 `maxDurationMs` 內錨點再排序＋間距守衛）與 `expandLoopByOnePhrase`（依當地錨點區段 BPM 計算 8 拍）。旗子拖曳採用 Pointer Capture（`touch-action: none`）並在放開後寫入儲存；聚焦旗子可用方向鍵微調（`±1s`、`Shift` `±50ms`、`Alt` `±5s`）；時間碼輸入採用 IME 安全 `Enter`（`isComposing || keyCode === 229`）與 `dataset.dirty` 守衛 `blur`（避免截斷既有毫秒精度），觸控裝置熱區 `>= 44px`。
+
 ## 本地開發與測試
 
 僅需安裝 [Bun](https://bun.sh/)（無須 `npm install`）：
