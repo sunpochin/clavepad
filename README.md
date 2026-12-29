@@ -118,3 +118,20 @@ Current roadmap tickets (`#1`–`#8`):
 - `#8` — One-tap instant timestamp tagging (`good first issue` candidate / `flash / medium`)
 
 Before opening a PR, please read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
+
+---
+
+## Comparison & Launch Resources
+
+| Aspect | ClavePad (MIT code + CC0 1.0 schema) | Generic Free YouTube Looper (e.g. TubeRepeat) |
+| --- | --- | --- |
+| Primary focus | Salsa musicality visualization & teacher/student notes | Generic A-B looping (instruments, languages, general choreography) |
+| Subtractive accent grid | 16-step half-beat grid (`1 & 5`, Conga, Son/Rumba Clave) | None |
+| Blind-listening check | Peek-to-Check frosted glass veil (hold screen or `P`) | None |
+| Drift-proof tapper | `T` marks beat `1`, `4` marks 4-beat bridge/clave flips; piecewise linear | None |
+| Notes & sharing | 3-layer notes (IndexedDB with `localStorage` fallback), `#m=z1.` share URL & non-destructive merge | Single A-B loop range URL sharing |
+| Embed-block fallback | One-click local MP3/MP4 switch keeping notes & `0.85×` speed | None (does not load local files) |
+
+> **Fairness note**: [TubeRepeat](https://tuberepeat.app/) is also free, ad-free (no extra site ads), and requires no account — it is great for generic A-B looping. ClavePad is licensed **MIT** for code and **CC0 1.0 Universal** for the `v: 1` BeatMap JSON schema, storing notes locally in IndexedDB (with `localStorage` fallback). See honest limitations (no AI auto-beat-detection, YouTube native speed steps, ongoing phone/WebView QA) and full details below:
+> - Competitor comparison & honest limitations (Traditional Chinese): [docs/COMPARISON.md](docs/COMPARISON.md)
+> - Bilingual launch copy templates (incl. `r/Salsa` & `Show HN` drafts) & 20s Demo GIF storyboard: [docs/LAUNCH_COPY.md](docs/LAUNCH_COPY.md)

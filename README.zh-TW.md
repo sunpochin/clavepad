@@ -97,3 +97,20 @@ bun run build   # 打包靜態資產與 Cloudflare _headers 至 dist/
    bun run deploy:cf
    ```
 2. **Git 自動部署（免提供 Token）**：將本專案推上獨立 GitHub repo 後，在 Cloudflare Dashboard 連接該 repo（Workers Builds 會自動讀取 `wrangler.jsonc` 執行 `bun run build` 並發布 `./dist`）。
+
+## 競品對照與開源宣傳資源
+
+| 面向 | ClavePad（MIT + CC0 1.0） | 通用 YouTube Looper（如免費無廣告的 TubeRepeat） |
+| --- | --- | --- |
+| 核心定位 | Salsa 樂理視覺化與師生共筆 | 通用 A-B 區間循環（樂器、語言、一般編舞） |
+| 減法重音視覺化 | 16 格半拍網格（`1 & 5`／Conga／Son／Rumba Clave） | 無 |
+| 盲聽對答案 | 盲聽毛玻璃，按住畫面或 `P` 鍵暫時掀開 | 無 |
+| 抗漂拍打拍器 | `T` 標第 1 拍、`4` 標過門翻邊，分段線性內插 | 無 |
+| 共筆與分享 | 三層筆記（IndexedDB 為主、`localStorage` 備援）、`#m=z1.` 壓縮分享與非破壞性合併 | 單一 A-B 循環區間網址分享 |
+| 嵌入受阻備援 | 一鍵切換本機 MP3／MP4 續用同一份共筆與 `0.85×` | 無（不讀本機音檔） |
+
+> 公平註記：TubeRepeat（`tuberepeat.app`）同樣免費、免帳號且無額外網站廣告，適合通用循環練習；完整對照與 ClavePad 的誠實限制（無 AI 自動抓拍、YouTube 檔位限制、手機真機驗收追蹤中）詳見 [docs/COMPARISON.md](docs/COMPARISON.md)。
+
+更多資源：
+- 競品對照與誠實限制：[docs/COMPARISON.md](docs/COMPARISON.md)
+- 多管道宣傳文案與 20 秒 Demo GIF 分鏡腳本：[docs/LAUNCH_COPY.md](docs/LAUNCH_COPY.md)
