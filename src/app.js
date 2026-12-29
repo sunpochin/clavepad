@@ -1020,6 +1020,7 @@ function applyLoopNudge(which, deltaMs) {
   }
   state.doc.loop = next;
   renderLoopReadout();
+  renderTimelineBar();
   void persistCurrentDoc();
   say(`已微調循環 ${label} 點至 ${formatTimeCentis(next[field])}。`);
 }
@@ -1064,6 +1065,7 @@ function snapLoopPointToAnchor(which) {
   }
   state.doc.loop = { ...state.doc.loop, [field]: clampedMs };
   renderLoopReadout();
+  renderTimelineBar();
   void persistCurrentDoc();
   say(`已將循環 ${label} 點吸附至第 #${res.anchorIndex + 1} 錨點（${formatTimeCentis(clampedMs)}）。`);
 }
@@ -1087,6 +1089,7 @@ function commitLoopInput(which, inputEl, { restoreOnInvalid = false } = {}) {
     state.doc.loop = { ...state.doc.loop, [field]: null };
     state.loopEnabled = false;
     renderLoopReadout();
+    renderTimelineBar();
     void persistCurrentDoc();
     say(`已清除循環${which === 'a' ? '起點 A' : '終點 B'}。`);
     return;
@@ -1130,6 +1133,7 @@ function commitLoopInput(which, inputEl, { restoreOnInvalid = false } = {}) {
 
   state.doc.loop = { ...state.doc.loop, [field]: clampedMs };
   renderLoopReadout();
+  renderTimelineBar();
   void persistCurrentDoc();
   say(`已將循環${which === 'a' ? '起點 A' : '終點 B'} 設為 ${formatted}${clampedMs !== parsed ? '（已夾緊至曲目長度）' : ''}。`);
 }
@@ -2091,6 +2095,7 @@ function bindEvents() {
   els.localPlayer.addEventListener('loadedmetadata', () => {
     if (state.mode !== 'local') return;
     maybeRefreshTimelineForDuration();
+    renderLoopReadout();
   });
   els.localPlayer.addEventListener('play', () => {
     if (state.mode !== 'local') return;
@@ -2117,10 +2122,6 @@ function bindEvents() {
       smoothClock.setPlaying(state.isPlaying, performance.now(), reported);
       renderSpeedButtons();
     }
-  });
-  els.localPlayer.addEventListener('loadedmetadata', () => {
-    if (state.mode !== 'local') return;
-    renderLoopReadout();
   });
 
   // 細緻播放速度滑桿與微調按鈕
@@ -2320,6 +2321,7 @@ function bindEvents() {
         state.doc.loop = next;
         didMove = true;
         renderLoopReadout();
+        renderTimelineBar();
       }
     });
 
@@ -2398,6 +2400,7 @@ function bindEvents() {
     }
     state.doc.loop = { aMs: nextA, bMs: next.bMs };
     renderLoopReadout();
+    renderTimelineBar();
     void persistCurrentDoc();
     say(`已將循環終點 B 往後擴展 1 句（8 拍）至 ${formatTimeCentis(next.bMs)}。`);
   });
