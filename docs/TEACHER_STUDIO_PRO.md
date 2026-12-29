@@ -92,12 +92,12 @@ flowchart LR
 
 | 資料表 | 核心用途 | 關鍵約束 / 欄位 | 外鍵與刪除策略 |
 | --- | --- | --- | --- |
-| `studios` | 老師 / 教室租戶主檔與白牌設定 | `owner_email UNIQUE COLLATE NOCASE`、`slug UNIQUE`、`logo_url`（HTTPS 非 SVG 防禦）、`cta_url`、`brand_color`、`plan`（`free`/`solo`/`studio`）、`subscription_status`（含 `grace_readonly`）、`grace_until`、`version`（樂觀鎖） | 主租戶根節點 |
+| `studios` | 老師 / 教室租戶主檔與白牌設定 | `owner_email UNIQUE COLLATE NOCASE`、`slug UNIQUE`、`logo_url`（HTTPS 非 SVG 防禦）、`cta_url`、`brand_color`、`plan`（方案層級 `free`/`solo`/`studio`）、`subscription_status`（訂閱狀態，含 `grace_readonly`）、`grace_until`、`version`（樂觀鎖）與 `updated_at`（白牌或訂閱變更時原子遞增／更新以失效公開 ETag） | 主租戶根節點 |
 | `magic_links` | 免密碼 Email 登入權杖 | `token_hash UNIQUE`（僅存 64 碼小寫 SHA-256 雜湊）、`expires_at > created_at`（15 分鐘）、`consumed_at`（單次原子消耗）、`request_ip_hash`（選填加鹽雜湊） | `studio_id -> studios.id ON DELETE CASCADE` |
 | `studio_sessions` | 老師登入 Session | `session_token_hash UNIQUE`（SHA-256 雜湊）、`expires_at`、`revoked_at`（登出即失效） | `studio_id -> studios.id ON DELETE CASCADE` |
-| `playlists` | 班級 / 主題歌單與短網址 | `short_code UNIQUE`（3–48 碼小寫英數與 `-`）、`visibility`（`unlisted`/`private`）、`is_archived`、`etag`、`version`（子曲目異動同步遞增以失效 ETag） | `studio_id -> studios.id ON DELETE CASCADE` |
+| `playlists` | 班級 / 主題歌單與短網址 | `short_code UNIQUE`（3–48 碼小寫英數與 `-`）、`visibility`（`unlisted`/`private`）、`is_archived`、`etag`（歌單內容摘要）、`version`（子曲目或教室訂閱異動時同步遞增以失效 ETag） | `studio_id -> studios.id ON DELETE CASCADE` |
 | `playlist_tracks` | 歌單曲目與 `v: 1` JSON 共筆 | `vid`（`[A-Za-z0-9_.:-]{2,128}`）、`title`（<= 200）、`clave_type`（`son`/`rumba`）、`fallback_bpm`（60–260）、`schema_version = 1`、`doc_json`（`json_valid` 且 UTF-8 BLOB <= 524,288 bytes）、`doc_byte_size`、`doc_sha256`、`version` | `playlist_id -> playlists.id ON DELETE CASCADE` |
-| `billing_events` | 金流 Webhook 冪等帳本 | `UNIQUE(provider, external_event_id)`、`status`（`received`/`processed`/`ignored`/`failed`）、`payload_sha256`（不存原始付款個資） | `studio_id -> studios.id ON DELETE SET NULL`（刪帳仍保留防重放與對帳紀錄） |
+| `billing_events` | 金流 Webhook 冪等帳本 | `UNIQUE(provider, external_event_id)`、`status`（`received`/`processed`/`ignored`/`failed`；僅於與 `studios` 同批交易成功後標為 `processed`）、`payload_sha256`（不存原始付款個資）、`error_message`、`processed_at` | `studio_id -> studios.id ON DELETE SET NULL`（刪帳仍保留防重放與對帳紀錄） |
 
 ### 零學生 PII 設計
 - 資料庫中**不存在 `students` 表、學生 Email、姓名清單或閱讀紀錄**。
@@ -107,7 +107,7 @@ flowchart LR
 ### Cloudflare D1 平台限制對策
 - **單列 / 字串上限 2 MB**：ClavePad `MAX_PAYLOAD_BYTES` 為 `512 KiB`（524,288 bytes），僅佔上限約 26%，可直接存入 `playlist_tracks.doc_json` 而不需拆 R2。
 - **單一 SQL 語句上限 100 KB**：寫入 `doc_json` 時**嚴禁拼接 SQL 字串**，必須一律使用 `.bind(...)` 參數綁定。
-- **交易處理**：D1 不支援在 SQL 中寫 `BEGIN TRANSACTION` / `COMMIT`；新增/更新曲目同時遞增 `playlists.version` 與重算 `etag` 時，須改用 Workers `db.batch([...])` 保證原子性。
+- **交易處理**：D1 不支援在 SQL 中寫 `BEGIN TRANSACTION` / `COMMIT`；新增/更新曲目同時遞增 `playlists.version` 與重算 `etag` 時，以及 `POST /api/webhooks/billing` 同步寫入 `billing_events`（`status = 'processed'`）、更新 `studios` 並失效受影響 `playlists` 版本時，皆須使用 Workers `db.batch([...])` 保證單一交易原子性。
 - **備份與還原**：D1 內建 Time Travel（Free 7 天、Paid 30 天），並建議 Phase 1 每週排程執行 `wrangler d1 export --remote` 匯出加密離線備份。
 
 ---
@@ -119,7 +119,7 @@ flowchart LR
 | Method / Path | 說明 | 快取與狀態碼 |
 | --- | --- | --- |
 | `GET /p/:shortCode` | 由 Worker 回傳同一份靜態 `index.html`，可注入基本公開 metadata 或由前端依 URL 路徑呼叫 API 載入歌單（絕不把未信任字串以 raw HTML 注入）。 | 找不到或 `private` 回 `404` 並顯示友善返回免費版連結。 |
-| `GET /api/p/:shortCode` | 回傳公開教室品牌（`displayName`, `logoUrl`, `ctaLabel`, `ctaUrl`, `brandColor`）、歌單資訊、曲目列表（含 `doc_json` 或曲目版本）與 `version`。若 `subscription_status = 'grace_readonly'`，仍可正常讀取並附帶 `readonly: true` 旗標。 | 必帶 `ETag: W/"pl-<id>-v<version>"` 與 `Cache-Control: public, max-age=60, stale-while-revalidate=300`；請求含相符 `If-None-Match` 時直接回 **`304 Not Modified`**（節省頻寬與 D1 傳輸，且可在邊緣確認 `etag`）。 |
+| `GET /api/p/:shortCode` | 回傳公開教室品牌（`displayName`, `logoUrl`, `ctaLabel`, `ctaUrl`, `brandColor`）、歌單資訊、曲目列表（含 `doc_json` 或曲目版本）與 `version`。依據 `studios.subscription_status` 衍生 `readonly` 布林旗標（`grace_readonly` 時為 `true`，仍可正常讀取與匯出）。 | **防過期複合 `ETag`**：不得僅依 `playlists.version` 產生（否則更改教室白牌 `logo_url`/`brand_color`/`display_name` 或切換 `readonly` 狀態時無法突破 `304`）。必帶 `ETag: W/"pl-<playlist.id>-v<playlist.version>-sv<studio.version>-su<studio.updated_at>-<studio.subscription_status>-ro<0|1>-tu<max_track_updated_at>"`（或對正規化序列化 JSON 回應計算之 `SHA-256`，其中 `max_track_updated_at` 為 `COALESCE(MAX(playlist_tracks.updated_at), 0)`），搭配 `Cache-Control: public, max-age=60, stale-while-revalidate=300`；請求含相符 `If-None-Match` 時可先查輕量欄位確認後直接回 **`304 Not Modified`**（節省頻寬與 D1 `doc_json` 傳輸）。所有白牌與計費異動皆須原子更新 `studios.updated_at` 與 `studios.version`。 |
 
 ### 5.2 老師身分驗證 API（Magic Link）
 
@@ -137,14 +137,14 @@ flowchart LR
 | `POST /api/studio/playlists` | 建立新歌單並配發或驗證 `shortCode`（擋除保留字如 `api`, `app`, `assets`, `p`, `src`, `admin`, `login`）。 | 檢查方案配額與訂閱狀態（`grace_readonly` / `canceled` 拒絕寫入，回 `402`/`403` 但仍允許匯出與刪除）。 |
 | `PATCH /api/studio/playlists/:id` | 更新 `title`, `description`, `visibility`, `shortCode`, `isArchived`。 | Request 須帶 `expectedVersion`；`WHERE id = ? AND studio_id = ? AND version = ?`，不符回 `409 Conflict`。 |
 | `DELETE /api/studio/playlists/:id` | 刪除歌單（級聯刪除 `playlist_tracks`）。 | 須確認 `studio_id` 歸屬，支援先封存再刪除防誤觸。 |
-| `PUT /api/studio/playlists/:id/tracks/:trackId` | Upsert 單首曲目：Worker 端重跑 `validateDocument()`、強制大小 <= 512 KiB、計算 `doc_sha256` 與 `doc_byte_size`，並於同一 `db.batch()` 更新 `playlists.version` 與 `etag`。 | 更新既有曲目時須驗 `expectedVersion`（`409 Conflict`）；建議只接收 `role === 'teacher'` 的教學層避免誤上傳學生資料。 |
-| `PATCH /api/studio/branding` | 更新 `displayName`, `logoUrl`, `ctaLabel`, `ctaUrl`, `brandColor`。 | `expectedVersion` 樂觀鎖；嚴格驗證 `logoUrl`、`ctaUrl`、`brandColor`（見第 6 節）。 |
+| `PUT /api/studio/playlists/:id/tracks/:trackId` | Upsert 單首曲目：Worker 端重跑 `validateDocument()`、強制大小 <= 512 KiB、計算 `doc_sha256` 與 `doc_byte_size`，並於同一 `db.batch()` 更新 `playlists.version`、`playlists.updated_at` 與 `playlists.etag`。 | 更新既有曲目時須驗 `expectedVersion`（`409 Conflict`）；建議只接收 `role === 'teacher'` 的教學層避免誤上傳學生資料。 |
+| `PATCH /api/studio/branding` | 更新 `displayName`, `logoUrl`, `ctaLabel`, `ctaUrl`, `brandColor`。 | `expectedVersion` 樂觀鎖（`WHERE id = ? AND version = ?`）；須於同一語句原子遞增 `studios.version = version + 1` 並更新 `studios.updated_at = ?`，使 `/api/p/:shortCode` ETag 立即失效；嚴格驗證 `logoUrl`、`ctaUrl`、`brandColor`（見第 6 節）。 |
 
 ### 5.4 金流 Webhook（Merchant of Record 優先）
 
 | Method / Path | 處理流程 |
 | --- | --- |
-| `POST /api/webhooks/billing` | 1. 讀取原始 Request Body（未經 JSON re-stringify）驗證 HMAC 簽章（如 Lemon Squeezy `X-Signature`、Paddle `Paddle-Signature`、Stripe `Stripe-Signature` 並檢查時間戳防重放）。<br>2. 計算 `payload_sha256` 並執行 `INSERT OR IGNORE INTO billing_events (...)`，若 `(provider, external_event_id)` 已存在則直接回 `200 OK` 保證冪等。<br>3. 依事件更新 `studios.plan`、`subscription_status`、`current_period_end`。<br>4. **30 天唯讀寬限期**：收到取消或最終扣款失敗事件時，將 `subscription_status` 轉為 `'grace_readonly'`，設定 `grace_until = max(now, current_period_end) + 30 * 86400`；期間歌單短網址維持可讀且老師隨時可一鍵匯出所有 `v: 1` JSON，絕不綁架資料。 |
+| `POST /api/webhooks/billing` | 1. **驗簽與摘要**：讀取原始 Request Body（未經 JSON re-stringify）驗證 HMAC 簽章（如 Lemon Squeezy `X-Signature`、Paddle `Paddle-Signature`、Stripe `Stripe-Signature` 並檢查時間戳防重放），再計算 `payload_sha256`。<br>2. **精準冪等與可重試檢查**：先查詢 `(provider, external_event_id)` 既有紀錄——**僅當 `status IN ('processed', 'ignored')` 時才短路回 `200 OK`（no-op）**。若紀錄不存在，或既有 `status` 為 `'received'` / `'failed'`（代表先前嘗試尚未完成提交），**不得短路**，須安全重試後續狀態異動。（未實作狀態異動的無關事件類型可標為 `'ignored'` 並回 `200 OK`。）<br>3. **D1 `db.batch([...])` 單一交易原子提交**：禁止先寫入完成狀態再改 `studios`；須將下列三組寫入放進同一個 `db.batch([...])` 原子交易：<br>   (a) 更新 `studios` 訂閱欄位（`plan`、`subscription_status`、`current_period_end`、`grace_until`、`version = version + 1`、`updated_at = ?`），並附上 `AND NOT EXISTS (SELECT 1 FROM billing_events WHERE provider = ? AND external_event_id = ? AND status IN ('processed', 'ignored'))` 防併發重複套用。<br>   (b) 同步遞增該教室受影響歌單版本並更新其摘要（`UPDATE playlists SET version = version + 1, etag = printf('pl-%s-v%d', id, version + 1), updated_at = ? WHERE studio_id = ? AND NOT EXISTS (...)`），確保公開 `/api/p/:shortCode` ETag 立即失效。<br>   (c) `INSERT INTO billing_events (...) VALUES (..., 'processed', ..., processed_at) ON CONFLICT(provider, external_event_id) DO UPDATE SET status = 'processed', studio_id = excluded.studio_id, payload_sha256 = excluded.payload_sha256, error_message = NULL, processed_at = excluded.processed_at WHERE billing_events.status IN ('received', 'failed')`。<br>4. **失敗回退與重試語意**：若 `db.batch([...])` 拋出例外，D1 會整批回滾（`studios`、`playlists` 保持原狀且 `billing_events` 不會變成 `'processed'`）；此時應回傳 **`500 Internal Server Error`** 促使金流商依退避策略重試（可選在 catch 中帶外寫入或更新 `billing_events` 為 `status = 'failed'` 並記錄去個資之 `error_message` 錯誤碼／摘要，且須加 `WHERE billing_events.status IN ('received', 'failed')` 避免併發覆蓋已完成事件，嚴禁改為 `'processed'`）。<br>5. **30 天唯讀寬限期**：收到取消或最終扣款失敗事件時，將 `subscription_status` 轉為 `'grace_readonly'`，設定 `grace_until = max(now, current_period_end) + 30 * 86400`；期間歌單短網址維持可讀（`readonly: true`）且老師隨時可一鍵匯出所有 `v: 1` JSON，絕不綁架資料。 |
 
 金流選項取捨：優先評估 **Merchant of Record（Lemon Squeezy / Paddle）** 代為處理跨境 VAT/GST 稅務與發票，減少個人/小團隊的跨國稅務合規負擔；若未來集中單一市場或需要更細緻企業開票流程，再保留 `stripe` 介面相容性。
 

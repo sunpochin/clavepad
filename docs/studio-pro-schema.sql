@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS studios (
   current_period_end INTEGER CHECK (current_period_end IS NULL OR current_period_end >= 0),
   -- 取消訂閱後設定 30 天唯讀寬限期，期間仍可檢視與匯出 JSON，不綁架老師資料
   grace_until INTEGER CHECK (grace_until IS NULL OR grace_until >= 0),
+  -- 每次白牌設定 (PATCH /api/studio/branding) 或訂閱 Webhook 更新皆須原子遞增 version 並更新 updated_at，以失效 /api/p/:shortCode ETag
   version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
   created_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER)),
   updated_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER))
@@ -141,7 +142,7 @@ CREATE TABLE IF NOT EXISTS playlists (
   description TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 500),
   visibility TEXT NOT NULL DEFAULT 'unlisted' CHECK (visibility IN ('unlisted', 'private')),
   is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
-  -- 每次歌單或旗下曲目異動都須遞增 version 並重算 etag，供 HTTP 304 驗證
+  -- 歌單自身與旗下曲目異動時須遞增 version 並重算 etag；注意公開 API /api/p/:shortCode 的 HTTP ETag 必須再併入 studios.version、studios.updated_at、studios.subscription_status、衍生 readonly 旗標與 MAX(playlist_tracks.updated_at)（或正規化 JSON SHA-256），避免白牌或訂閱變更時回傳過期 304
   etag TEXT NOT NULL CHECK (length(trim(etag)) BETWEEN 1 AND 128),
   version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
   created_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER)),
@@ -195,12 +196,14 @@ CREATE TABLE IF NOT EXISTS billing_events (
   external_event_id TEXT NOT NULL CHECK (length(trim(external_event_id)) BETWEEN 1 AND 128),
   event_type TEXT NOT NULL CHECK (length(trim(event_type)) BETWEEN 1 AND 100),
   studio_id TEXT REFERENCES studios(id) ON DELETE SET NULL,
+  -- 冪等語意：僅 status = 'processed' 短路回 200；'received' / 'failed' 須允許重試，且 'processed' 只能與 studios / playlists 更新同批 db.batch() 原子寫入
   status TEXT NOT NULL DEFAULT 'received' CHECK (status IN ('received', 'processed', 'ignored', 'failed')),
   -- 僅存原始 webhook body 的 SHA-256 雜湊，避免保存不必要的付款個資
   payload_sha256 TEXT NOT NULL CHECK (
     length(payload_sha256) = 64
     AND payload_sha256 NOT GLOB '*[^0-9a-f]*'
   ),
+  -- 若 db.batch() 失敗，可帶外寫入去個資錯誤碼／摘要並維持 'failed' 後回傳 HTTP 500 觸發重試
   error_message TEXT CHECK (error_message IS NULL OR length(error_message) <= 300),
   received_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER)),
   processed_at INTEGER,
