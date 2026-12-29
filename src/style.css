@@ -1457,6 +1457,94 @@
     color: var(--ink-muted);
   }
 
+  /* 練習自動化即時徽章與可收合面板 */
+  .badge-practice {
+    background: var(--accent-clave-soft);
+    color: var(--accent-clave);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .badge-practice.is-resting {
+    background: var(--accent-conga-soft);
+    color: var(--accent-conga);
+  }
+
+  .practice-auto-panel {
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--line-hairline);
+  }
+
+  .practice-auto-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    cursor: pointer;
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: var(--ink-primary);
+    list-style: none;
+  }
+
+  .practice-auto-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .practice-auto-summary-title::before {
+    content: "▸ ";
+    color: var(--accent-clave);
+  }
+
+  details[open] > .practice-auto-summary .practice-auto-summary-title::before {
+    content: "▾ ";
+  }
+
+  .practice-auto-body {
+    display: grid;
+    gap: 0.65rem;
+    margin-top: var(--space-2);
+    padding: var(--space-3);
+    background: var(--bg-canvas);
+    border: 1px solid var(--line-hairline);
+    border-radius: var(--radius-md);
+  }
+
+  .practice-auto-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem 0.85rem;
+    font-size: 0.82rem;
+    color: var(--ink-secondary);
+  }
+
+  .practice-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--ink-secondary);
+  }
+
+  .practice-field select,
+  .practice-field input[type="number"] {
+    padding: 0.3rem 0.5rem;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    font-size: 0.8rem;
+    color: var(--ink-primary);
+  }
+
+  .practice-field input[type="number"] {
+    width: 4.1rem;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
   /* 視覺減法貼紙區 */
   .visualizer-card {
     display: grid;
