@@ -944,14 +944,17 @@ function renderLoopReadout() {
   const durationMs = getTrackDurationMs();
   state.lastTrimDurationMs = durationMs;
 
-  // 使用者正在輸入時間碼時絕不覆寫欄位，避免打斷輸入或游標跳回結尾
+  // 使用者正在輸入時間碼時絕不覆寫欄位，避免打斷輸入或游標跳回結尾；
+  // 程式同步欄位時一併清除 dirty，避免聚焦後未修改直接失焦就把截斷顯示（如 64255ms → 1:04.25）寫回覆蓋原值
   if (document.activeElement !== els.loopAInput) {
     const nextAVal = loop.aMs !== null ? formatTimeCentis(loop.aMs) : '';
     if (els.loopAInput.value !== nextAVal) els.loopAInput.value = nextAVal;
+    els.loopAInput.dataset.dirty = '';
   }
   if (document.activeElement !== els.loopBInput) {
     const nextBVal = loop.bMs !== null ? formatTimeCentis(loop.bMs) : '';
     if (els.loopBInput.value !== nextBVal) els.loopBInput.value = nextBVal;
+    els.loopBInput.dataset.dirty = '';
   }
 
   const aUnset = loop.aMs === null;
@@ -1071,6 +1074,7 @@ function commitLoopInput(which, inputEl, { restoreOnInvalid = false } = {}) {
   const currentMs = state.doc.loop[field];
 
   if (!raw) {
+    inputEl.dataset.dirty = '';
     if (currentMs === null) return;
     state.doc.loop = { ...state.doc.loop, [field]: null };
     state.loopEnabled = false;
@@ -1085,6 +1089,7 @@ function commitLoopInput(which, inputEl, { restoreOnInvalid = false } = {}) {
     say(`${label} 點時間碼格式無效，請輸入如 1:04.25、64.25 或 1:04。`);
     if (restoreOnInvalid) {
       inputEl.value = currentMs !== null ? formatTimeCentis(currentMs) : '';
+      inputEl.dataset.dirty = '';
     }
     return;
   }
@@ -1095,6 +1100,7 @@ function commitLoopInput(which, inputEl, { restoreOnInvalid = false } = {}) {
     say(`A 點必須早於 B 點至少 ${MIN_LOOP_GAP_MS} ms。`);
     if (restoreOnInvalid) {
       inputEl.value = currentMs !== null ? formatTimeCentis(currentMs) : '';
+      inputEl.dataset.dirty = '';
     }
     return;
   }
@@ -1102,18 +1108,19 @@ function commitLoopInput(which, inputEl, { restoreOnInvalid = false } = {}) {
     say(`B 點必須晚於 A 點至少 ${MIN_LOOP_GAP_MS} ms。`);
     if (restoreOnInvalid) {
       inputEl.value = currentMs !== null ? formatTimeCentis(currentMs) : '';
+      inputEl.dataset.dirty = '';
     }
     return;
   }
 
   const formatted = formatTimeCentis(clampedMs);
+  inputEl.value = formatted;
+  inputEl.dataset.dirty = '';
   if (clampedMs === currentMs) {
-    inputEl.value = formatted;
     return;
   }
 
   state.doc.loop = { ...state.doc.loop, [field]: clampedMs };
-  inputEl.value = formatted;
   renderLoopReadout();
   void persistCurrentDoc();
   say(`已將循環${which === 'a' ? '起點 A' : '終點 B'} 設為 ${formatted}${clampedMs !== parsed ? '（已夾緊至曲目長度）' : ''}。`);
@@ -2285,9 +2292,23 @@ function bindEvents() {
       if (trackRect.width <= 0) return;
       const ratio = (ev.clientX - trackRect.left) / trackRect.width;
       const targetMs = ratioToTrackMs(ratio, dragDurationMs);
-      const draft = { ...state.doc.loop, [field]: targetMs };
-      const next = nudgeLoopPoint(draft, which, 0, dragDurationMs);
-      if (next.aMs !== state.doc.loop.aMs || next.bMs !== state.doc.loop.bMs) {
+      // 不先組出未驗證的 draft（避免 { aMs: targetMs, bMs: 0 } 被 nudgeLoopPoint 原樣退回），
+      // 改以目前合法 loop 為基準套用 delta 或直接夾緊未設定的 B 點。
+      const current = state.doc.loop;
+      let next;
+      if (which === 'a') {
+        next = nudgeLoopPoint(current, 'a', targetMs - (current.aMs ?? 0), dragDurationMs);
+      } else if (current.bMs !== null) {
+        next = nudgeLoopPoint(current, 'b', targetMs - current.bMs, dragDurationMs);
+      } else if (current.aMs === null) {
+        next = { aMs: null, bMs: Math.min(dragDurationMs, Math.max(0, targetMs)) };
+      } else if (current.aMs + MIN_LOOP_GAP_MS > dragDurationMs) {
+        next = current;
+      } else {
+        const clampedB = Math.min(dragDurationMs, Math.max(current.aMs + MIN_LOOP_GAP_MS, targetMs));
+        next = { aMs: current.aMs, bMs: clampedB };
+      }
+      if (next.aMs !== current.aMs || next.bMs !== current.bMs) {
         state.doc.loop = next;
         didMove = true;
         renderLoopReadout();
@@ -2318,14 +2339,22 @@ function bindEvents() {
    * @param {'a'|'b'} which
    */
   const bindLoopInput = (inputEl, which) => {
+    inputEl.dataset.dirty = '';
+    inputEl.addEventListener('input', () => {
+      inputEl.dataset.dirty = '1';
+    });
     inputEl.addEventListener('keydown', (ev) => {
       if (ev.key !== 'Enter') return;
       ev.preventDefault();
       // 阻擋中文／日文組字確認 Enter 誤觸（含 Safari keyCode 229 回退）
       if (ev.isComposing || ev.keyCode === 229) return;
       commitLoopInput(which, inputEl, { restoreOnInvalid: false });
+      // Enter 已完成本次提交；清除 dirty 避免緊接的 blur 重複提交而截斷毫秒精度（例如 64255ms → 64250ms）
+      inputEl.dataset.dirty = '';
     });
     inputEl.addEventListener('blur', () => {
+      // 僅在使用者實際編輯過欄位時才提交，避免純聚焦再失焦把截斷後的時間碼寫回覆蓋原本的毫秒值
+      if (inputEl.dataset.dirty !== '1') return;
       commitLoopInput(which, inputEl, { restoreOnInvalid: true });
     });
   };
@@ -2355,7 +2384,7 @@ function bindEvents() {
       durationMs,
     );
     const nextA = next.aMs ?? 0;
-    if (next.bMs === state.doc.loop.bMs && nextA === state.doc.loop.aMs) {
+    if (next.bMs === null || next.bMs <= nextA || (next.bMs === state.doc.loop.bMs && nextA === state.doc.loop.aMs)) {
       say('B 點已達曲目結尾，無法再往後擴展 1 句。');
       return;
     }

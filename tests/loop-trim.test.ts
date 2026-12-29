@@ -12,6 +12,23 @@ import {
   resolveTrackDurationMs,
   snapPointToNearestAnchor,
 } from '../src/loop-trim.js';
+import { validateDocument } from '../src/share-codec.js';
+
+/** 驗證回傳的 loop 區間能通過共筆文件白名單檢查，避免重整後被 validateDocument() 拒絕讀檔 */
+function expectValidLoop(loop: { aMs: number | null; bMs: number | null }) {
+  expect(() =>
+    validateDocument({
+      v: 1,
+      vid: 'HEv0iBz4Xlc',
+      title: 'Test Track',
+      claveType: 'son',
+      fallbackBpm: 168,
+      loop,
+      anchors: [],
+      layers: [],
+    }),
+  ).not.toThrow();
+}
 
 describe('formatTimeCentis', () => {
   test('格式化為 m:ss.cc 並夾緊負數與非有限數', () => {
@@ -60,7 +77,20 @@ describe('resolveTrackDurationMs', () => {
     expect(resolveTrackDurationMs({}, Number.NaN, 0)).toBe(60_000);
   });
 
-  test('比較播放器長度、預載秒數、loop、錨點外推 1 句與筆記最大時間取最大值', () => {
+  test('已知播放器長度時直接回傳四捨五入值，不被 60_000ms 保底或較長 preset 撐大', () => {
+    const docWithLongerData = {
+      loop: { aMs: 1000, bMs: 120_000 },
+      anchors: [{ ms: 90_000, beats: 8, clave: '3-2' }],
+      layers: [{ notes: [{ startMs: 10_000, endMs: 150_000 }] }],
+    };
+    // 30 秒本機音檔掛在 512 秒 preset 上時，編輯上限必須停在 30_000 ms
+    expect(resolveTrackDurationMs(docWithLongerData, 30_000, 512)).toBe(30_000);
+    expect(resolveTrackDurationMs({}, 30_000.4, 512)).toBe(30_000);
+    expect(resolveTrackDurationMs({}, -500, 210)).toBe(210_000);
+    expect(resolveTrackDurationMs({}, Number.POSITIVE_INFINITY, 210)).toBe(210_000);
+  });
+
+  test('播放器長度未知時比較預載秒數、loop、錨點外推 1 句與筆記最大時間取最大值', () => {
     expect(resolveTrackDurationMs({}, 120_000, 90)).toBe(120_000);
     expect(resolveTrackDurationMs({}, 0, 210)).toBe(210_000);
     expect(resolveTrackDurationMs({ loop: { aMs: 1000, bMs: 95_000 } }, 0, 0)).toBe(95_000);
@@ -102,21 +132,71 @@ describe('nudgeLoopPoint', () => {
     const origin = { aMs: 10_000, bMs: 10_500 };
     const nudgedA = nudgeLoopPoint(origin, 'a', 1000, 60_000);
     expect(nudgedA).toEqual({ aMs: 10_500 - MIN_LOOP_GAP_MS, bMs: 10_500 });
+    expectValidLoop(nudgedA);
     expect(origin).toEqual({ aMs: 10_000, bMs: 10_500 });
 
     const nudgedB = nudgeLoopPoint(origin, 'b', -1000, 60_000);
     expect(nudgedB).toEqual({ aMs: 10_000, bMs: 10_000 + MIN_LOOP_GAP_MS });
+    expectValidLoop(nudgedB);
 
-    expect(nudgeLoopPoint({ aMs: 500, bMs: 10_000 }, 'a', -1000, 60_000)).toEqual({ aMs: 0, bMs: 10_000 });
-    expect(nudgeLoopPoint({ aMs: 500, bMs: 59_500 }, 'b', 2000, 60_000)).toEqual({ aMs: 500, bMs: 60_000 });
+    const clampLowA = nudgeLoopPoint({ aMs: 500, bMs: 10_000 }, 'a', -1000, 60_000);
+    expect(clampLowA).toEqual({ aMs: 0, bMs: 10_000 });
+    expectValidLoop(clampLowA);
+
+    const clampHighB = nudgeLoopPoint({ aMs: 500, bMs: 59_500 }, 'b', 2000, 60_000);
+    expect(clampHighB).toEqual({ aMs: 500, bMs: 60_000 });
+    expectValidLoop(clampHighB);
   });
 
   test('目標點為 null 時乾淨初始化（a 從 0，b 從 min(durationMs, (aMs ?? 0) + 8000)）', () => {
-    expect(nudgeLoopPoint({ aMs: null, bMs: null }, 'a', 0, 60_000)).toEqual({ aMs: 0, bMs: null });
-    expect(nudgeLoopPoint({ aMs: null, bMs: null }, 'a', 1000, 60_000)).toEqual({ aMs: 1000, bMs: null });
-    expect(nudgeLoopPoint({ aMs: null, bMs: null }, 'b', 0, 60_000)).toEqual({ aMs: null, bMs: 8000 });
-    expect(nudgeLoopPoint({ aMs: 12_000, bMs: null }, 'b', 100, 60_000)).toEqual({ aMs: 12_000, bMs: 20_100 });
-    expect(nudgeLoopPoint({ aMs: 56_000, bMs: null }, 'b', 0, 60_000)).toEqual({ aMs: 56_000, bMs: 60_000 });
+    const cases = [
+      { res: nudgeLoopPoint({ aMs: null, bMs: null }, 'a', 0, 60_000), expected: { aMs: 0, bMs: null } },
+      { res: nudgeLoopPoint({ aMs: null, bMs: null }, 'a', 1000, 60_000), expected: { aMs: 1000, bMs: null } },
+      { res: nudgeLoopPoint({ aMs: null, bMs: null }, 'b', 0, 60_000), expected: { aMs: null, bMs: 8000 } },
+      { res: nudgeLoopPoint({ aMs: 12_000, bMs: null }, 'b', 100, 60_000), expected: { aMs: 12_000, bMs: 20_100 } },
+      { res: nudgeLoopPoint({ aMs: 56_000, bMs: null }, 'b', 0, 60_000), expected: { aMs: 56_000, bMs: 60_000 } },
+    ];
+    for (const { res, expected } of cases) {
+      expect(res).toEqual(expected);
+      expectValidLoop(res);
+    }
+  });
+
+  test('無法滿足最小間距時維持原值，絕不輸出 aMs >= bMs 導致 validateDocument() 拒收', () => {
+    const aUnsetBZero = [
+      nudgeLoopPoint({ aMs: null, bMs: 0 }, 'a', 0, 60_000),
+      nudgeLoopPoint({ aMs: null, bMs: 0 }, 'a', 500, 60_000),
+      nudgeLoopPoint({ aMs: null, bMs: 0 }, 'a', -500, 60_000),
+    ];
+    for (const res of aUnsetBZero) {
+      expect(res).toEqual({ aMs: null, bMs: 0 });
+      expectValidLoop(res);
+    }
+
+    const bBelowGap = nudgeLoopPoint({ aMs: null, bMs: MIN_LOOP_GAP_MS - 1 }, 'a', 500, 60_000);
+    expect(bBelowGap).toEqual({ aMs: null, bMs: MIN_LOOP_GAP_MS - 1 });
+    expectValidLoop(bBelowGap);
+
+    const bExactGap = nudgeLoopPoint({ aMs: null, bMs: MIN_LOOP_GAP_MS }, 'a', 500, 60_000);
+    expect(bExactGap).toEqual({ aMs: 0, bMs: MIN_LOOP_GAP_MS });
+    expectValidLoop(bExactGap);
+
+    const narrowValidLoop = nudgeLoopPoint({ aMs: 0, bMs: 100 }, 'a', 50, 60_000);
+    expect(narrowValidLoop).toEqual({ aMs: 0, bMs: 100 });
+    expectValidLoop(narrowValidLoop);
+
+    const aNearEnd = nudgeLoopPoint({ aMs: 59_900, bMs: null }, 'b', 0, 60_000);
+    expect(aNearEnd).toEqual({ aMs: 59_900, bMs: null });
+    expectValidLoop(aNearEnd);
+
+    const aAtEnd = nudgeLoopPoint({ aMs: 60_000, bMs: null }, 'b', 100, 60_000);
+    expect(aAtEnd).toEqual({ aMs: 60_000, bMs: null });
+    expectValidLoop(aAtEnd);
+
+    // 載入較短本機音檔時，不可將 B 夾緊到小於既有 A
+    const shorterMediaB = nudgeLoopPoint({ aMs: 35_000, bMs: 40_000 }, 'b', -1000, 30_000);
+    expect(shorterMediaB).toEqual({ aMs: 35_000, bMs: 40_000 });
+    expectValidLoop(shorterMediaB);
   });
 });
 
@@ -196,10 +276,18 @@ describe('expandLoopByOnePhrase', () => {
     });
 
     // 超出 durationMs 時夾緊
-    expect(expandLoopByOnePhrase({ aMs: 10_000, bMs: 17_000 }, anchors, 180, 18_500)).toEqual({
-      aMs: 10_000,
-      bMs: 18_500,
-    });
+    const clamped = expandLoopByOnePhrase({ aMs: 10_000, bMs: 17_000 }, anchors, 180, 18_500);
+    expect(clamped).toEqual({ aMs: 10_000, bMs: 18_500 });
+    expectValidLoop(clamped);
+
+    // 曲目總長無法容納 bMs >= aMs + MIN_LOOP_GAP_MS 時維持原值，不產生 bMs <= aMs
+    const aAtEnd = expandLoopByOnePhrase({ aMs: 30_000, bMs: null }, anchors, 160, 30_000);
+    expect(aAtEnd).toEqual({ aMs: 30_000, bMs: null });
+    expectValidLoop(aAtEnd);
+
+    const shorterMedia = expandLoopByOnePhrase({ aMs: 35_000, bMs: 40_000 }, anchors, 160, 30_000);
+    expect(shorterMedia).toEqual({ aMs: 35_000, bMs: 40_000 });
+    expectValidLoop(shorterMedia);
   });
 });
 

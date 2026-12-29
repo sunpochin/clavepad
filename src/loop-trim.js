@@ -59,14 +59,21 @@ export function parseTimecodeMs(str) {
 }
 
 /**
- * 依播放器長度、預載曲目秒數、循環終點、最後錨點外推 1 句與筆記最大時間推算安全的時間軸總長。
- * 永遠至少回傳 `60_000` ms，讓剛載入尚未取得 YouTube metadata 時仍能穩定拖曳與計算百分比。
+ * 依播放器實際長度或預備估計值推算安全的時間軸總長。
+ * - 若 `playerDurationMs` 為有限正數（已取得實際媒體長度），直接回傳 `Math.round(playerDurationMs)`，
+ *   不再與 `60_000` ms 保底或較長的 preset 秒數取最大值，避免 30s 本機音檔掛在 512s preset 時 B 點被拉超過影片結尾。
+ * - 僅當播放器長度未知／未載入／無效／`<= 0` 時，才比較 `presetDurationSec`、`loop`、最後錨點外推 1 句與筆記最大時間，
+ *   並以 `60_000` ms 保底，讓剛載入尚未取得 YouTube metadata 時仍能穩定拖曳與計算百分比。
  * @param {{loop?:{aMs?:number|null, bMs?:number|null}, anchors?:Array<any>, fallbackBpm?:number, layers?:Array<{notes?:Array<{startMs?:number, endMs?:number}>}>}|null|undefined} doc
  * @param {number} [playerDurationMs]
  * @param {number} [presetDurationSec]
  * @returns {number}
  */
 export function resolveTrackDurationMs(doc, playerDurationMs = 0, presetDurationSec = 0) {
+  if (typeof playerDurationMs === 'number' && Number.isFinite(playerDurationMs) && playerDurationMs > 0) {
+    return Math.round(playerDurationMs);
+  }
+
   let maxMs = MIN_DURATION_FLOOR_MS;
 
   const consider = (candidate) => {
@@ -75,7 +82,6 @@ export function resolveTrackDurationMs(doc, playerDurationMs = 0, presetDuration
     }
   };
 
-  consider(playerDurationMs);
   consider((Number.isFinite(presetDurationSec) && presetDurationSec > 0 ? presetDurationSec : 0) * 1000);
   consider(doc?.loop?.aMs);
   consider(doc?.loop?.bMs);
@@ -137,14 +143,31 @@ export function nudgeLoopPoint(loop, which, deltaMs, durationMs) {
   let bMs = normalizeBound(loop?.bMs);
 
   if (which === 'a') {
+    // 若 B 點小於最小間距，不存在任何非負 A 點能滿足 bMs - aMs >= MIN_LOOP_GAP_MS；
+    // 維持原值（例如 { aMs: null, bMs: 0 }），避免產生 { aMs: 0, bMs: 0 } 導致重整時 validateDocument() 拒絕讀檔。
+    if (bMs !== null && bMs < MIN_LOOP_GAP_MS) {
+      return { aMs, bMs };
+    }
     const baseA = aMs ?? 0;
-    const maxA = bMs !== null ? Math.max(0, bMs - MIN_LOOP_GAP_MS) : safeDuration;
+    const maxA = bMs !== null ? bMs - MIN_LOOP_GAP_MS : safeDuration;
     const clampedMaxA = Math.min(safeDuration, maxA);
-    aMs = Math.round(Math.min(clampedMaxA, Math.max(0, baseA + delta)));
+    const nextA = Math.round(Math.min(clampedMaxA, Math.max(0, baseA + delta)));
+    if (bMs !== null && nextA >= bMs) {
+      return { aMs, bMs };
+    }
+    aMs = nextA;
   } else {
+    // 若曲目總長已無法容納 bMs >= aMs + MIN_LOOP_GAP_MS（例如換成較短本機音檔），維持原值而不輸出 bMs <= aMs。
+    if (aMs !== null && aMs + MIN_LOOP_GAP_MS > safeDuration) {
+      return { aMs, bMs };
+    }
     const baseB = bMs ?? Math.min(safeDuration, (aMs ?? 0) + DEFAULT_INIT_SPAN_MS);
-    const minB = aMs !== null ? Math.min(safeDuration, aMs + MIN_LOOP_GAP_MS) : 0;
-    bMs = Math.round(Math.min(safeDuration, Math.max(minB, baseB + delta)));
+    const minB = aMs !== null ? aMs + MIN_LOOP_GAP_MS : 0;
+    const nextB = Math.round(Math.min(safeDuration, Math.max(minB, baseB + delta)));
+    if (aMs !== null && nextB <= aMs) {
+      return { aMs, bMs };
+    }
+    bMs = nextB;
   }
 
   return { aMs, bMs };
@@ -226,7 +249,7 @@ function resolveLocalBpm(normalizedAnchors, timeMs, fallbackBpm) {
  * @param {Array<{ms:number, beats?:number, clave?:string}>} anchors
  * @param {number} fallbackBpm
  * @param {number} durationMs
- * @returns {{aMs:number|null, bMs:number}}
+ * @returns {{aMs:number|null, bMs:number|null}}
  */
 export function expandLoopByOnePhrase(loop, anchors, fallbackBpm, durationMs) {
   const safeDuration =
@@ -235,14 +258,21 @@ export function expandLoopByOnePhrase(loop, anchors, fallbackBpm, durationMs) {
       : MIN_DURATION_FLOOR_MS;
   const aMs = normalizeBound(loop?.aMs);
   const currentB = normalizeBound(loop?.bMs);
+  // 若曲目總長無法容納 bMs >= aMs + MIN_LOOP_GAP_MS（例如短音檔載入舊長曲目 loop），維持原值不產生 bMs <= aMs
+  if (aMs !== null && aMs + MIN_LOOP_GAP_MS > safeDuration) {
+    return { aMs, bMs: currentB };
+  }
   const baseMs = currentB ?? aMs ?? 0;
 
   const normalized = normalizeAnchors(anchors);
   const localBpm = resolveLocalBpm(normalized, baseMs, fallbackBpm);
   const phraseMs = Math.round((8 * 60_000) / localBpm);
 
-  const minB = aMs !== null ? Math.min(safeDuration, aMs + MIN_LOOP_GAP_MS) : 0;
+  const minB = aMs !== null ? aMs + MIN_LOOP_GAP_MS : 0;
   const nextB = Math.min(safeDuration, Math.max(minB, baseMs + phraseMs));
+  if (aMs !== null && nextB <= aMs) {
+    return { aMs, bMs: currentB };
+  }
 
   return { aMs, bMs: nextB };
 }
