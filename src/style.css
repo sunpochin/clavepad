@@ -154,12 +154,14 @@
 
   .main-layout {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
     padding-block: var(--space-4) var(--space-6);
   }
 
   .workspace-grid {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
     align-items: start;
   }
@@ -180,6 +182,7 @@
 
   .stage-column {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
     min-inline-size: 0;
   }
@@ -393,6 +396,7 @@
   /* 載入曲目卡 */
   .loader-card {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
     padding-block: 0.85rem;
   }
@@ -413,13 +417,16 @@
 
   .url-form {
     display: flex;
-    flex: 1 1 280px;
+    flex: 1 1 220px;
+    flex-wrap: wrap;
     gap: var(--space-2);
     min-inline-size: 0;
+    max-inline-size: 100%;
   }
 
   .url-form input {
-    flex: 1;
+    flex: 1 1 150px;
+    width: 0;
     min-inline-size: 0;
     padding: 0.42rem 0.75rem;
     border: 1px solid var(--line-strong);
@@ -433,6 +440,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
+    min-inline-size: 0;
   }
 
   .preset-caption {
@@ -445,12 +453,15 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
+    min-inline-size: 0;
+    max-inline-size: 100%;
   }
 
   .preset-btn {
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
+    max-inline-size: 100%;
     padding: 0.34rem 0.72rem;
     border: 1px solid var(--line-hairline);
     border-radius: var(--radius-pill);
@@ -458,6 +469,7 @@
     color: var(--ink-primary);
     font-size: 0.8rem;
     font-weight: 600;
+    text-align: left;
     cursor: pointer;
     transition: background-color 140ms ease, border-color 140ms ease;
   }
@@ -1052,6 +1064,7 @@
   /* 視覺減法貼紙區 */
   .visualizer-card {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
     container-type: inline-size;
     container-name: viz;
@@ -1482,6 +1495,33 @@
     }
   }
 
+  /* 320px 窄螢幕下 8 欄每格僅約 25px，需微縮欄距與提示膠囊才能讓 Slap/Open 不被裁切 */
+  @container viz (max-width: 340px) {
+    .footwork-row {
+      gap: 0.18rem;
+    }
+
+    .footwork-cell {
+      padding: 0.28rem 0.04rem;
+      gap: 0.12rem;
+    }
+
+    .footwork-beat {
+      font-size: 0.68rem;
+    }
+
+    .footwork-action {
+      font-size: 0.56rem;
+    }
+
+    .footwork-cue {
+      font-family: var(--font-sans);
+      font-size: 0.44rem;
+      padding: 0.03rem 0.06rem;
+      letter-spacing: -0.05em;
+    }
+  }
+
   /* 盲聽毛玻璃（Peek to Check） */
   .blind-veil {
     position: absolute;
@@ -1573,6 +1613,7 @@
 
   .tapper-body {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
     margin-top: var(--space-3);
     padding-top: var(--space-3);
@@ -1593,14 +1634,18 @@
 
   .tapper-settings label {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.45rem;
+    max-inline-size: 100%;
     font-size: 0.82rem;
     font-weight: 600;
     color: var(--ink-secondary);
   }
 
   .tapper-settings select, .tapper-settings input {
+    max-inline-size: 100%;
+    min-inline-size: 0;
     padding: 0.34rem 0.55rem;
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-sm);

@@ -1,6 +1,8 @@
 /* 檔案用途：測試 LA On1 / NY On2 腳步對照映射、4 拍過門停用後半段與非法模式安全回退。所在層：單元測試。主要關聯：src/footwork.js。 */
 
 import { describe, expect, test } from 'bun:test';
+import { readFileSync, readdirSync } from 'node:fs';
+import path from 'node:path';
 import { FOOTWORK_MODES, getFootworkLegend, getFootworkMap } from '../src/footwork.js';
 
 describe('FOOTWORK_MODES & safe fallback', () => {
@@ -104,5 +106,26 @@ describe('getFootworkLegend', () => {
     expect(getFootworkLegend('on1')).toContain('Break');
     expect(getFootworkLegend('on2')).toContain('Conga Slap');
     expect(getFootworkLegend('on2')).toContain('Conga Open');
+  });
+});
+
+describe('UI 結構與 XSS 安全回歸檢查', () => {
+  test('index.html 將 #footwork-guide 放在 #beat-stage-wrap 內且位於 #blind-veil 之前', () => {
+    const html = readFileSync(path.resolve(import.meta.dir, '../index.html'), 'utf8');
+    const stageIdx = html.indexOf('id="beat-stage-wrap"');
+    const guideIdx = html.indexOf('id="footwork-guide"');
+    const veilIdx = html.indexOf('id="blind-veil"');
+    expect(stageIdx).toBeGreaterThan(-1);
+    expect(guideIdx).toBeGreaterThan(stageIdx);
+    expect(veilIdx).toBeGreaterThan(guideIdx);
+  });
+
+  test('src/ 全部程式碼不使用 innerHTML / outerHTML / insertAdjacentHTML', () => {
+    const srcDir = path.resolve(import.meta.dir, '../src');
+    const files = readdirSync(srcDir).filter((f) => f.endsWith('.js') || f.endsWith('.ts'));
+    for (const file of files) {
+      const code = readFileSync(path.join(srcDir, file), 'utf8');
+      expect(code).not.toMatch(/\b(innerHTML|outerHTML|insertAdjacentHTML)\b/);
+    }
   });
 });
