@@ -231,6 +231,30 @@ describe('loadLoopSections / saveLoopSections 模擬 localStorage', () => {
     expect(loadLoopSections('yt:HEv0iBz4Xlc', throwingStorage)).toEqual([]);
     expect(saveLoopSections('yt:HEv0iBz4Xlc', [], throwingStorage)).toBe(false);
   });
+
+  test('globalThis.localStorage getter 拋出 SecurityError 時仍安全退回空陣列／false', () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('Storage access denied', 'SecurityError');
+      },
+    });
+    try {
+      // 未傳入 storage 時不得在預設參數求值階段直接拋出例外
+      const sample = [
+        validateLoopSection({ id: 'sec-1', name: '前奏', aMs: 0, bMs: 4000 }),
+      ];
+      expect(loadLoopSections('yt:HEv0iBz4Xlc')).toEqual([]);
+      expect(saveLoopSections('yt:HEv0iBz4Xlc', sample)).toBe(false);
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(globalThis, 'localStorage', originalDescriptor);
+      } else {
+        delete (globalThis as Record<string, unknown>).localStorage;
+      }
+    }
+  });
 });
 
 describe('resolveNumberHotkeyAction 數字鍵 1–9 與鍵 4 相容裁決', () => {

@@ -291,11 +291,14 @@ export function mergeLoopSections(existing, incoming) {
  * @param {Pick<Storage, 'getItem'> | null | undefined} [storage]
  * @returns {LoopSection[]}
  */
-export function loadLoopSections(videoKey, storage = globalThis.localStorage) {
+export function loadLoopSections(videoKey, storage) {
   if (!videoKey || typeof videoKey !== 'string') return [];
-  if (!storage || typeof storage.getItem !== 'function') return [];
   try {
-    const raw = storage.getItem(LOOP_SECTIONS_STORAGE_PREFIX + videoKey);
+    // 不可將 globalThis.localStorage 寫在預設參數中，否則隱私設定阻擋存取時會在進入 try 前直接拋出 SecurityError
+    if (storage === null) return [];
+    const store = storage ?? globalThis.localStorage;
+    if (!store || typeof store.getItem !== 'function') return [];
+    const raw = store.getItem(LOOP_SECTIONS_STORAGE_PREFIX + videoKey);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return validateLoopSectionsList(parsed);
@@ -311,12 +314,15 @@ export function loadLoopSections(videoKey, storage = globalThis.localStorage) {
  * @param {Pick<Storage, 'setItem'> | null | undefined} [storage]
  * @returns {boolean}
  */
-export function saveLoopSections(videoKey, sections, storage = globalThis.localStorage) {
+export function saveLoopSections(videoKey, sections, storage) {
   if (!videoKey || typeof videoKey !== 'string') return false;
-  if (!storage || typeof storage.setItem !== 'function') return false;
   try {
+    // 同 loadLoopSections：延後至 try 內讀取 globalThis.localStorage，避免預設參數在 SecurityError 時逃出例外處理
+    if (storage === null) return false;
+    const store = storage ?? globalThis.localStorage;
+    if (!store || typeof store.setItem !== 'function') return false;
     const clean = validateLoopSectionsList(sections);
-    storage.setItem(LOOP_SECTIONS_STORAGE_PREFIX + videoKey, JSON.stringify(clean));
+    store.setItem(LOOP_SECTIONS_STORAGE_PREFIX + videoKey, JSON.stringify(clean));
     return true;
   } catch {
     return false;

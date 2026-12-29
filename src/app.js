@@ -3235,8 +3235,15 @@ function bindEvents() {
     const file = els.importSectionsInput.files?.[0];
     els.importSectionsInput.value = '';
     if (!file) return;
+    // 在 await file.text() 前先鎖定目標曲目，避免讀檔期間使用者切歌後把書籤誤合併並儲存進新曲目
+    const targetVideoKey = state.videoKey;
     try {
-      const parsed = importLoopSectionsJson(await file.text());
+      const text = await file.text();
+      if (state.videoKey !== targetVideoKey) {
+        say('讀取檔案期間已切換曲目，已取消匯入循環區間。請在目標曲目重新匯入。');
+        return;
+      }
+      const parsed = importLoopSectionsJson(text);
       const merged = mergeLoopSections(state.loopSections, parsed.sections);
       state.loopSections = merged.sections;
       const saved = persistLoopSections();
