@@ -160,7 +160,8 @@ export function createYouTubeAudioEq(options = {}) {
 
   function hasCrossOriginRestriction(videoEl) {
     if (!videoEl || typeof videoEl.currentSrc !== 'string' || !videoEl.currentSrc) return false;
-    if (videoEl.crossOrigin) return false;
+    // HTML5 中 crossorigin="" 代表 anonymous CORS 模式，只有 null / undefined 才是未啟用 CORS
+    if (videoEl.crossOrigin !== null && videoEl.crossOrigin !== undefined) return false;
     const pageOrigin = globalThis.location?.origin;
     if (!pageOrigin || pageOrigin === 'null') return false;
     try {
@@ -250,7 +251,20 @@ export function createYouTubeAudioEq(options = {}) {
             message: '此瀏覽器不支援 Web Audio API，無法使用 EQ 濾鏡。',
           };
         }
-        audioCtx = new AudioContextCtor();
+        try {
+          audioCtx = new AudioContextCtor();
+        } catch {
+          audioCtx = null;
+          bypassChainIfAttached(activeVideo);
+          activeVideo = null;
+          currentMode = 'bypass';
+          return {
+            ok: false,
+            mode: 'bypass',
+            reason: 'unsupported',
+            message: '此瀏覽器無法建立音訊處理內容，已維持原音。',
+          };
+        }
       }
 
       if (audioCtx.state === 'closed') {

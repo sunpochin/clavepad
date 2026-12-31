@@ -341,6 +341,21 @@ describe('createYouTubeAudioEq Web Audio 控制器', () => {
     expect(unsupRes.ok).toBe(false);
     expect(unsupRes.reason).toBe('unsupported');
 
+    // AudioContext 建構子拋錯（例如數量達上限或權限受阻）時須安全退回而非未捕捉拒絕
+    const eqCtorThrow = createYouTubeAudioEq({
+      getAudioContextCtor: () =>
+        class ThrowingAudioContext {
+          constructor() {
+            throw new Error('NotSupportedError');
+          }
+        },
+    });
+    const ctorThrowRes = await eqCtorThrow.setMode('lowpass', { id: 'ctor-throw' });
+    expect(ctorThrowRes.ok).toBe(false);
+    expect(ctorThrowRes.mode).toBe('bypass');
+    expect(ctorThrowRes.reason).toBe('unsupported');
+    expect(eqCtorThrow.getMode()).toBe('bypass');
+
     const closedHarness = makeMockHarness({ initialState: 'closed' });
     const eqClosed = createYouTubeAudioEq({ getAudioContextCtor: closedHarness.getAudioContextCtor });
     const closedRes = await eqClosed.setMode('lowpass', { id: 'closed' });
@@ -374,6 +389,15 @@ describe('createYouTubeAudioEq Web Audio 控制器', () => {
       expect(crossRes.ok).toBe(false);
       expect(crossRes.reason).toBe('media-source-unavailable');
       expect(corsHarness.createdContexts).toHaveLength(0);
+
+      // HTML5 中 crossorigin="" 代表 anonymous CORS 模式，不得誤擋
+      const anonCorsRes = await eqCors.setMode('lowpass', {
+        id: 'anon-cors',
+        currentSrc: 'https://cdn.example.com/audio.mp4',
+        crossOrigin: '',
+      });
+      expect(anonCorsRes.ok).toBe(true);
+      expect(anonCorsRes.mode).toBe('lowpass');
 
       const blobRes = await eqCors.setMode('lowpass', {
         id: 'blob',
