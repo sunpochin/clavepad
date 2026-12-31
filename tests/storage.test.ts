@@ -97,7 +97,16 @@ describe('SecurityError 防護（getter 存取即拋錯時不中斷）', () => {
     expect(() => saveProfile({ role: 'teacher', author: '老師', footworkMode: 'on2' })).not.toThrow();
     expect(() => saveProfile(null as any)).not.toThrow();
 
-    expect(await saveDocument('yt:test1234567', { v: 1 })).toBe(false);
+    expect(await saveDocument('yt:test1234567', {
+      v: 1,
+      vid: 'test1234567',
+      title: 'Test',
+      claveType: 'son',
+      fallbackBpm: 180,
+      loop: { aMs: null, bMs: null },
+      anchors: [],
+      layers: [],
+    })).toBe(false);
     expect(await loadDocument('yt:test1234567')).toBeNull();
     expect(await listSavedKeys()).toEqual([]);
   });

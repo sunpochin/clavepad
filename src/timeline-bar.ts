@@ -1,6 +1,6 @@
-/* 檔案用途：橫向 8 拍時間軸（Mini Timeline Bar）的純計算投影層，負責安全總長度推算、百分比換算、樂句色塊、A-B 區間、筆記圓點與分道防重疊。所在層：純邏輯模組（零 DOM 依賴、零網路相依）。主要關聯：src/beat-engine.js、src/app.js、tests/timeline-bar.test.ts。 */
+/* 檔案用途：橫向 8 拍時間軸（Mini Timeline Bar）的純計算投影層，負責安全總長度推算、百分比換算、樂句色塊、A-B 區間、筆記圓點與分道防重疊。所在層：純邏輯模組（零 DOM 依賴、零網路相依）。主要關聯：src/beat-engine.ts、src/app.js、tests/timeline-bar.test.ts。 */
 
-import { clampBpm, formatTimeMs, normalizeAnchors } from './beat-engine.js';
+import { clampBpm, formatTimeMs, normalizeAnchors, type ClaveDirection } from './beat-engine.js';
 
 /** 最小時間軸長度下限（30 秒），避免未知影片長度時除以 0 或讓單句過度壓縮 */
 export const MIN_TIMELINE_DURATION_MS = 30_000;
@@ -18,7 +18,7 @@ export const MAX_MARKER_SPACING_PCT = 0.5;
 /** 預設垂直軌道上限，兼顧精簡條高與多則筆記同時標註的可讀性 */
 export const DEFAULT_MAX_LANES = 3;
 
-const TAG_LABELS = {
+const TAG_LABELS: Readonly<Record<string, string>> = {
   conga: 'Conga',
   clave: 'Clave',
   move: '動作',
@@ -26,73 +26,71 @@ const TAG_LABELS = {
   tip: '提醒',
 };
 
-/**
- * @typedef {'3-2' | '2-3' | 'none'} ClaveDirection
- */
+export interface TimelineSegment {
+  anchorIndex: number;
+  startMs: number;
+  endMs: number;
+  startPct: number;
+  widthPct: number;
+  beats: 8 | 4;
+  clave: ClaveDirection;
+  extrapolated: boolean;
+}
+
+export interface TimelineLoopSpan {
+  aMs: number;
+  bMs: number;
+  aPct: number;
+  bPct: number;
+}
+
+export interface TimelineMarker {
+  id: string;
+  layerId: string;
+  role: 'teacher' | 'student';
+  author: string;
+  tag: string;
+  text: string;
+  startMs: number;
+  endMs: number | null;
+  startPct: number;
+  endPct: number | null;
+  lane: number;
+  label: string;
+}
+
+export interface TimelineModelOptions {
+  layerFilter?: string;
+  tagFilter?: string;
+  minSpacingPct?: number;
+  clusterGapPct?: number;
+  maxLanes?: number;
+}
+
+export interface TimelineModel {
+  totalDurationMs: number;
+  segments: TimelineSegment[];
+  loop: TimelineLoopSpan | null;
+  markers: TimelineMarker[];
+  laneCount: number;
+}
+
+interface RawPhraseSegment {
+  anchorIndex: number;
+  startMs: number;
+  endMs: number;
+  beats: 8 | 4;
+  clave: ClaveDirection;
+  extrapolated: boolean;
+}
 
 /**
- * @typedef {Object} TimelineSegment
- * @property {number} anchorIndex
- * @property {number} startMs
- * @property {number} endMs
- * @property {number} startPct
- * @property {number} widthPct
- * @property {8 | 4} beats
- * @property {ClaveDirection} clave
- * @property {boolean} extrapolated
- */
-
-/**
- * @typedef {Object} TimelineLoopSpan
- * @property {number} aMs
- * @property {number} bMs
- * @property {number} aPct
- * @property {number} bPct
- */
-
-/**
- * @typedef {Object} TimelineMarker
- * @property {string} id
- * @property {string} layerId
- * @property {'teacher' | 'student'} role
- * @property {string} author
- * @property {string} tag
- * @property {string} text
- * @property {number} startMs
- * @property {number | null} endMs
- * @property {number} startPct
- * @property {number | null} endPct
- * @property {number} lane
- * @property {string} label
- */
-
-/**
- * @typedef {Object} TimelineModelOptions
- * @property {string} [layerFilter]
- * @property {string} [tagFilter]
- * @property {number} [minSpacingPct]
- * @property {number} [clusterGapPct]
- * @property {number} [maxLanes]
- */
-
-/**
- * @typedef {Object} TimelineModel
- * @property {number} totalDurationMs
- * @property {TimelineSegment[]} segments
- * @property {TimelineLoopSpan | null} loop
- * @property {TimelineMarker[]} markers
- * @property {number} laneCount
- */
-
-/**
- * 依據節拍錨點建立毫秒樂句區段；與 beat-engine.js 的外推規則保持一致：
+ * 依據節拍錨點建立毫秒樂句區段；與 beat-engine.ts 的外推規則保持一致：
  * - 無錨點：不產生樂句色塊
  * - 單一錨點：以 fallbackBpm 往後外推 1 個樂句
  * - 多個錨點：相鄰錨點構成區段，並於最後一個錨點依前段速度往後外推 1 個樂句
- * @param {any} doc
- * @returns {Array<{anchorIndex:number, startMs:number, endMs:number, beats:8|4, clave:ClaveDirection, extrapolated:boolean}>}
  */
-function buildPhraseSegmentsMs(doc) {
+function buildPhraseSegmentsMs(doc: any): RawPhraseSegment[] {
   const anchors = normalizeAnchors(doc?.anchors || []);
   if (anchors.length === 0) return [];
 
@@ -111,8 +109,7 @@ function buildPhraseSegmentsMs(doc) {
     }];
   }
 
-  /** @type {Array<{anchorIndex:number, startMs:number, endMs:number, beats:8|4, clave:ClaveDirection, extrapolated:boolean}>} */
-  const segments = [];
+  const segments: RawPhraseSegment[] = [];
   for (let i = 0; i < anchors.length - 1; i++) {
     const curr = anchors[i];
     const next = anchors[i + 1];
@@ -148,16 +145,12 @@ function buildPhraseSegmentsMs(doc) {
   return segments;
 }
 
-/**
- * 計算安全的時間軸總長度（毫秒）。
- * 當 YouTube 尚未載入完成或觸發 Error 150 無法嵌入時，仍可退回預設曲長、外推樂句、筆記或 A-B 終點，
- * 並以 MIN_TIMELINE_DURATION_MS 保底，確保永遠不會出現除以 0。
- * @param {any} doc
- * @param {number} [playerDurationMs]
- * @param {number} [presetDurationSec]
- * @returns {number}
- */
-export function computeTimelineDurationMs(doc, playerDurationMs = 0, presetDurationSec = 0) {
+/** 計算安全的時間軸總長度（毫秒） */
+export function computeTimelineDurationMs(
+  doc: any,
+  playerDurationMs: number = 0,
+  presetDurationSec: number = 0,
+): number {
   let maxMs = MIN_TIMELINE_DURATION_MS;
 
   if (typeof playerDurationMs === 'number' && Number.isFinite(playerDurationMs) && playerDurationMs > 0) {
@@ -203,13 +196,8 @@ export function computeTimelineDurationMs(doc, playerDurationMs = 0, presetDurat
   return maxMs;
 }
 
-/**
- * 將毫秒時間換算為 [0, 1] 比例；無效總長度或非有限數值皆安全歸零。
- * @param {number} ms
- * @param {number} totalDurationMs
- * @returns {number}
- */
-export function msToTimelinePct(ms, totalDurationMs) {
+/** 將毫秒時間換算為 [0, 1] 比例；無效總長度或非有限數值皆安全歸零 */
+export function msToTimelinePct(ms: number, totalDurationMs: number): number {
   if (typeof totalDurationMs !== 'number' || !Number.isFinite(totalDurationMs) || totalDurationMs <= 0) {
     return 0;
   }
@@ -219,13 +207,8 @@ export function msToTimelinePct(ms, totalDurationMs) {
   return Math.min(1, Math.max(0, ms / totalDurationMs));
 }
 
-/**
- * 將 [0, 1] 比例換算回整數毫秒時間；超出範圍時夾緊在 [0, totalDurationMs]。
- * @param {number} pct
- * @param {number} totalDurationMs
- * @returns {number}
- */
-export function pctToTimelineMs(pct, totalDurationMs) {
+/** 將 [0, 1] 比例換算回整數毫秒時間；超出範圍時夾緊在 [0, totalDurationMs] */
+export function pctToTimelineMs(pct: number, totalDurationMs: number): number {
   if (typeof totalDurationMs !== 'number' || !Number.isFinite(totalDurationMs) || totalDurationMs <= 0) {
     return 0;
   }
@@ -236,14 +219,12 @@ export function pctToTimelineMs(pct, totalDurationMs) {
   return Math.round(clamped * totalDurationMs);
 }
 
-/**
- * 建立純資料時間軸投影模型，包含樂句色塊、A-B 循環區間與依軌道排開的筆記圓點。
- * @param {any} doc
- * @param {number} totalDurationMs
- * @param {TimelineModelOptions} [options]
- * @returns {TimelineModel}
- */
-export function buildTimelineModel(doc, totalDurationMs, options = {}) {
+/** 建立純資料時間軸投影模型，包含樂句色塊、A-B 循環區間與依軌道排開的筆記圓點 */
+export function buildTimelineModel(
+  doc: any,
+  totalDurationMs: number,
+  options: TimelineModelOptions = {},
+): TimelineModel {
   const safeDuration = typeof totalDurationMs === 'number' && Number.isFinite(totalDurationMs) && totalDurationMs > 0
     ? Math.round(totalDurationMs)
     : computeTimelineDurationMs(doc, 0, 0);
@@ -259,8 +240,7 @@ export function buildTimelineModel(doc, totalDurationMs, options = {}) {
     ? options.maxLanes
     : DEFAULT_MAX_LANES;
 
-  /** @type {TimelineSegment[]} */
-  const segments = [];
+  const segments: TimelineSegment[] = [];
   for (const seg of buildPhraseSegmentsMs(doc)) {
     const startPct = msToTimelinePct(seg.startMs, safeDuration);
     const endPct = msToTimelinePct(seg.endMs, safeDuration);
@@ -278,8 +258,7 @@ export function buildTimelineModel(doc, totalDurationMs, options = {}) {
     });
   }
 
-  /** @type {TimelineLoopSpan | null} */
-  let loop = null;
+  let loop: TimelineLoopSpan | null = null;
   const rawLoop = doc?.loop;
   if (
     rawLoop &&
@@ -303,14 +282,13 @@ export function buildTimelineModel(doc, totalDurationMs, options = {}) {
     }
   }
 
-  /** @type {Array<Omit<TimelineMarker, 'lane'>>} */
-  const rawMarkers = [];
+  const rawMarkers: Array<Omit<TimelineMarker, 'lane'>> = [];
   if (Array.isArray(doc?.layers)) {
     for (const layer of doc.layers) {
       if (!layer || typeof layer !== 'object') continue;
       const layerId = typeof layer.id === 'string' ? layer.id : '';
       if (layerFilter !== 'all' && layerId !== layerFilter) continue;
-      const role = layer.role === 'teacher' ? 'teacher' : 'student';
+      const role: 'teacher' | 'student' = layer.role === 'teacher' ? 'teacher' : 'student';
       const roleLabel = role === 'teacher' ? '老師' : '學生';
       const author = typeof layer.author === 'string' && layer.author.trim() ? layer.author.trim() : roleLabel;
 
@@ -354,11 +332,10 @@ export function buildTimelineModel(doc, totalDurationMs, options = {}) {
     return a.id.localeCompare(b.id) || a.layerId.localeCompare(b.layerId);
   });
 
-  const laneLastPct = new Array(maxLanes).fill(-Infinity);
+  const laneLastPct: number[] = new Array(maxLanes).fill(-Infinity);
   let maxUsedLane = 0;
 
-  /** @type {TimelineMarker[]} */
-  const markers = rawMarkers.map((item) => {
+  const markers: TimelineMarker[] = rawMarkers.map((item) => {
     let chosenLane = -1;
     for (let lane = 0; lane < maxLanes; lane++) {
       if (item.startPct - laneLastPct[lane] >= minSpacingPct) {
@@ -395,12 +372,12 @@ export function buildTimelineModel(doc, totalDurationMs, options = {}) {
  * 1. 若筆記本身有有效範圍（endMs > startMs），直接使用 [startMs, endMs]
  * 2. 否則找尋包住 startMs 的樂句錨點區段
  * 3. 再找不到就退回 [startMs, Math.min(totalDurationMs, startMs + 8000)]，並保證 bMs > aMs
- * @param {{startMs:number, endMs?:number|null}} note
- * @param {any} doc
- * @param {number} [totalDurationMs]
- * @returns {{aMs:number, bMs:number}}
  */
-export function resolveNoteLoopRange(note, doc, totalDurationMs) {
+export function resolveNoteLoopRange(
+  note: { startMs: number; endMs?: number | null } | null | undefined,
+  doc: any,
+  totalDurationMs?: number,
+): { aMs: number; bMs: number } {
   const rawStart = Number(note?.startMs);
   const startMs = Number.isFinite(rawStart) && rawStart >= 0 ? Math.round(rawStart) : 0;
 

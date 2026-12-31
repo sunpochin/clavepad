@@ -1,4 +1,4 @@
-/* 檔案用途：週課堂曲目講義（Setlist v1）白名單驗證、deflate-raw 網址壓縮編解碼與安全 HTTPS 連結檢查。所在層：純邏輯模組（僅引用 beat-engine.js 與 share-codec.js 常數）。主要關聯：src/handout.js、tests/setlist-codec.test.ts。 */
+/* 檔案用途：週課堂曲目講義（Setlist v1）白名單驗證、deflate-raw 網址壓縮編解碼與安全 HTTPS 連結檢查。所在層：純邏輯模組（僅引用 beat-engine.ts 與 share-codec.ts 常數）。主要關聯：src/handout.js、tests/setlist-codec.test.ts。 */
 
 import { parseYouTubeId } from './beat-engine.js';
 import { MAX_PAYLOAD_BYTES, URL_SAFE_CHAR_LIMIT } from './share-codec.js';
@@ -21,52 +21,78 @@ export const MAX_SHARE_TOKEN_LENGTH = 64 * 1024;
 export const MIN_SUGGESTED_RATE = 0.5;
 export const MAX_SUGGESTED_RATE = 1.25;
 
-export const ALLOWED_FOCUS = ['1-5', 'conga', 'son-clave', 'rumba-clave', 'all'];
-export const DEFAULT_FOCUS = 'conga';
+export const ALLOWED_FOCUS = ['1-5', 'conga', 'son-clave', 'rumba-clave', 'all'] as const;
+export type SetlistFocus = (typeof ALLOWED_FOCUS)[number];
+export const DEFAULT_FOCUS: SetlistFocus = 'conga';
+
+export interface SetlistTrack {
+  id: string;
+  vid: string;
+  title: string;
+  focus: SetlistFocus;
+  note: string;
+  shareToken?: string;
+  suggestedRate?: number;
+}
+
+export interface SetlistV1 {
+  v: 1;
+  kind: 'setlist';
+  title: string;
+  teacher: string;
+  dateLabel: string;
+  summary: string;
+  demoNote: string;
+  demoUrl?: string;
+  tracks: SetlistTrack[];
+}
+
+export interface SetlistEncodeResult {
+  token: string;
+  fullHash: string;
+  charLength: number;
+  fitsUrl: boolean;
+  payload: SetlistV1;
+}
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const SHARE_TOKEN_RE = /^(?:z1|j1)\.[A-Za-z0-9_-]+$/;
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isSetlistFocus(value: string): value is SetlistFocus {
+  return ALLOWED_FOCUS.some((focus) => focus === value);
+}
+
 /**
  * 遞迴檢查物件樹是否包含原型鏈污染危險鍵或循環參照。
  * 必須使用 getOwnPropertyNames，才能攔截不可列舉或經 JSON.parse 產生的自有 __proto__ 屬性。
- * @param {unknown} value
- * @param {Set<object>} [seen]
- * @returns {boolean}
  */
-function hasForbiddenKey(value, seen = new Set()) {
+function hasForbiddenKey(value: unknown, seen: Set<unknown> = new Set()): boolean {
   if (!value || typeof value !== 'object') return false;
   if (seen.has(value)) return true;
   seen.add(value);
   if (Array.isArray(value)) {
     return value.some((item) => hasForbiddenKey(item, seen));
   }
-  for (const key of Object.getOwnPropertyNames(value)) {
+  const obj = Object(value);
+  for (const key of Object.getOwnPropertyNames(obj)) {
     if (FORBIDDEN_KEYS.has(key)) return true;
-    if (hasForbiddenKey(/** @type {Record<string, unknown>} */ (value)[key], seen)) return true;
+    if (hasForbiddenKey(obj[key], seen)) return true;
   }
   return false;
 }
 
-/**
- * @param {unknown} value
- * @param {number} maxLen
- * @param {string} [fallback]
- * @returns {string}
- */
-function cleanString(value, maxLen, fallback = '') {
+function cleanString(value: unknown, maxLen: number, fallback: string = ''): string {
   if (typeof value !== 'string') return fallback;
   return value.replace(/\r\n/g, '\n').trim().slice(0, maxLen);
 }
 
-/**
- * @param {unknown} value
- * @param {string} fallbackPrefix
- * @returns {string}
- */
-function cleanId(value, fallbackPrefix) {
+function cleanId(value: unknown, fallbackPrefix: string): string {
   if (typeof value === 'string') {
     const cleaned = value.trim().replace(/[^A-Za-z0-9_.:-]/g, '').slice(0, MAX_TRACK_ID_LENGTH);
     if (cleaned.length > 0) return cleaned;
@@ -74,18 +100,14 @@ function cleanId(value, fallbackPrefix) {
   return `${fallbackPrefix}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/**
- * 嚴格驗證外部示範連結：只允許含主機名稱的 https:// 網址，並阻擋內嵌帳密與控制字元。
- * @param {unknown} rawUrl
- * @returns {string | null} 正規化後的 https:// 網址；未通過則回傳 null
- */
-export function parseSafeHttpsUrl(rawUrl) {
+/** 嚴格驗證外部示範連結：只允許含主機名稱的 https:// 網址，並阻擋內嵌帳密與控制字元 */
+export function parseSafeHttpsUrl(rawUrl: unknown): string | null {
   if (typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
   if (!trimmed || trimmed.length > MAX_DEMO_URL_LENGTH || CONTROL_CHAR_RE.test(trimmed)) {
     return null;
   }
-  let url;
+  let url: URL;
   try {
     url = new URL(trimmed);
   } catch {
@@ -96,53 +118,21 @@ export function parseSafeHttpsUrl(rawUrl) {
   return url.href;
 }
 
-/**
- * 判斷網址是否為可安全賦值給外部 <a href> 的 https:// 連結。
- * @param {unknown} rawUrl
- * @returns {boolean}
- */
-export function isSafeHttpsUrl(rawUrl) {
+/** 判斷網址是否為可安全賦值給外部 <a href> 的 https:// 連結 */
+export function isSafeHttpsUrl(rawUrl: unknown): boolean {
   return parseSafeHttpsUrl(rawUrl) !== null;
 }
 
-/**
- * @typedef {Object} SetlistTrack
- * @property {string} id
- * @property {string} vid
- * @property {string} title
- * @property {'1-5'|'conga'|'son-clave'|'rumba-clave'|'all'} focus
- * @property {string} note
- * @property {string} [shareToken]
- * @property {number} [suggestedRate]
- */
-
-/**
- * @typedef {Object} SetlistV1
- * @property {1} v
- * @property {'setlist'} kind
- * @property {string} title
- * @property {string} teacher
- * @property {string} dateLabel
- * @property {string} summary
- * @property {string} demoNote
- * @property {string} [demoUrl]
- * @property {SetlistTrack[]} tracks
- */
-
-/**
- * 嚴格白名單驗證並重建週課表資料物件，防禦原型污染、惡意 URL scheme 與超限輸入。
- * @param {unknown} raw
- * @returns {SetlistV1}
- */
-export function validateSetlist(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+/** 嚴格白名單驗證並重建週課表資料物件，防禦原型污染、惡意 URL scheme 與超限輸入 */
+export function validateSetlist(raw: unknown): SetlistV1 {
+  if (!isRecord(raw)) {
     throw new Error('週課表格式無效：最外層必須是物件。');
   }
   if (hasForbiddenKey(raw)) {
     throw new Error('週課表內容包含不安全的欄位名稱，已拒絕匯入。');
   }
 
-  let serialized;
+  let serialized: string;
   try {
     serialized = JSON.stringify(raw);
   } catch {
@@ -153,31 +143,29 @@ export function validateSetlist(raw) {
     throw new Error('週課表資料超過 512 KiB 上限，已拒絕匯入。');
   }
 
-  const input = /** @type {Record<string, any>} */ (raw);
-  if (input.v !== SETLIST_VERSION) {
-    throw new Error(`不支援的週課表版本：${String(input.v)}（目前支援 v1）。`);
+  if (raw.v !== SETLIST_VERSION) {
+    throw new Error(`不支援的週課表版本：${String(raw.v)}（目前支援 v1）。`);
   }
-  if (input.kind !== SETLIST_KIND) {
-    throw new Error(`不支援的資料類型：${String(input.kind)}（必須為 setlist）。`);
+  if (raw.kind !== SETLIST_KIND) {
+    throw new Error(`不支援的資料類型：${String(raw.kind)}（必須為 setlist）。`);
   }
 
-  const title = cleanString(input.title, MAX_SETLIST_TITLE_LENGTH);
+  const title = cleanString(raw.title, MAX_SETLIST_TITLE_LENGTH);
   if (!title) {
     throw new Error('請填寫週課表標題（title）。');
   }
 
-  const teacher = cleanString(input.teacher, MAX_TEACHER_LENGTH);
-  const dateLabel = cleanString(input.dateLabel, MAX_DATE_LABEL_LENGTH);
-  const summary = cleanString(input.summary, MAX_SUMMARY_LENGTH);
-  const demoNote = cleanString(input.demoNote, MAX_DEMO_NOTE_LENGTH);
+  const teacher = cleanString(raw.teacher, MAX_TEACHER_LENGTH);
+  const dateLabel = cleanString(raw.dateLabel, MAX_DATE_LABEL_LENGTH);
+  const summary = cleanString(raw.summary, MAX_SUMMARY_LENGTH);
+  const demoNote = cleanString(raw.demoNote, MAX_DEMO_NOTE_LENGTH);
 
-  /** @type {string | undefined} */
-  let demoUrl;
-  if (input.demoUrl !== undefined && input.demoUrl !== null && input.demoUrl !== '') {
-    if (typeof input.demoUrl !== 'string') {
+  let demoUrl: string | undefined;
+  if (raw.demoUrl !== undefined && raw.demoUrl !== null && raw.demoUrl !== '') {
+    if (typeof raw.demoUrl !== 'string') {
       throw new Error('示範連結（demoUrl）必須是文字網址。');
     }
-    const trimmedDemo = input.demoUrl.trim();
+    const trimmedDemo = raw.demoUrl.trim();
     if (trimmedDemo) {
       const safeUrl = parseSafeHttpsUrl(trimmedDemo);
       if (!safeUrl) {
@@ -187,20 +175,19 @@ export function validateSetlist(raw) {
     }
   }
 
-  if (!Array.isArray(input.tracks)) {
+  if (!Array.isArray(raw.tracks)) {
     throw new Error('曲目清單（tracks）必須是陣列。');
   }
-  if (input.tracks.length < 1 || input.tracks.length > MAX_SETLIST_TRACKS) {
-    throw new Error(`曲目數量必須介於 1 到 ${MAX_SETLIST_TRACKS} 首之間（目前 ${input.tracks.length} 首）。`);
+  if (raw.tracks.length < 1 || raw.tracks.length > MAX_SETLIST_TRACKS) {
+    throw new Error(`曲目數量必須介於 1 到 ${MAX_SETLIST_TRACKS} 首之間（目前 ${raw.tracks.length} 首）。`);
   }
 
-  /** @type {SetlistTrack[]} */
-  const tracks = [];
-  const seenIds = new Set();
+  const tracks: SetlistTrack[] = [];
+  const seenIds = new Set<string>();
 
-  for (let i = 0; i < input.tracks.length; i++) {
-    const rawTrack = input.tracks[i];
-    if (!rawTrack || typeof rawTrack !== 'object' || Array.isArray(rawTrack)) {
+  for (let i = 0; i < raw.tracks.length; i++) {
+    const rawTrack = raw.tracks[i];
+    if (!isRecord(rawTrack)) {
       throw new Error(`第 ${i + 1} 首曲目格式無效。`);
     }
 
@@ -214,22 +201,20 @@ export function validateSetlist(raw) {
       throw new Error(`第 ${i + 1} 首曲目缺少歌名標題（title）。`);
     }
 
-    /** @type {'1-5'|'conga'|'son-clave'|'rumba-clave'|'all'} */
-    let focus = DEFAULT_FOCUS;
+    let focus: SetlistFocus = DEFAULT_FOCUS;
     if (rawTrack.focus !== undefined && rawTrack.focus !== null && rawTrack.focus !== '') {
       const candidate = String(rawTrack.focus).trim();
-      if (!ALLOWED_FOCUS.includes(candidate)) {
+      if (!isSetlistFocus(candidate)) {
         throw new Error(`第 ${i + 1} 首曲目的練習濾鏡無效：${candidate}`);
       }
-      focus = /** @type {'1-5'|'conga'|'son-clave'|'rumba-clave'|'all'} */ (candidate);
+      focus = candidate;
     }
 
     const note = cleanString(rawTrack.note, MAX_TRACK_NOTE_LENGTH);
 
     let trackId = cleanId(rawTrack.id, `t${i + 1}`);
     if (seenIds.has(trackId)) {
-      // 先預留尾碼（例如 -2、-10）的字元長度再截斷，並用同一個候選 ID 檢查唯一性；
-      // 否則 64 字元滿長重複 ID 在 while 內被 slice 掉尾碼後會永遠撞名並陷入無窮迴圈。
+      // 先預留尾碼（例如 -2、-10）的字元長度再截斷，並用同一個候選 ID 檢查唯一性，避免無窮迴圈
       const baseId = trackId;
       let suffix = 2;
       let candidate = '';
@@ -242,8 +227,7 @@ export function validateSetlist(raw) {
     }
     seenIds.add(trackId);
 
-    /** @type {SetlistTrack} */
-    const track = {
+    const track: SetlistTrack = {
       id: trackId,
       vid: parsedVid,
       title: trackTitle,
@@ -282,8 +266,7 @@ export function validateSetlist(raw) {
     tracks.push(track);
   }
 
-  /** @type {SetlistV1} */
-  const result = {
+  const result: SetlistV1 = {
     v: SETLIST_VERSION,
     kind: SETLIST_KIND,
     title,
@@ -299,8 +282,7 @@ export function validateSetlist(raw) {
   return result;
 }
 
-/** @param {Uint8Array} bytes */
-function bytesToBase64Url(bytes) {
+function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = '';
   for (let i = 0; i < bytes.length; i++) {
     binary += String.fromCharCode(bytes[i]);
@@ -308,37 +290,34 @@ function bytesToBase64Url(bytes) {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-/** @param {string} str */
-function base64UrlToBytes(str) {
+function base64UrlToBytes(str: string): Uint8Array<ArrayBuffer> {
   if (!str || !BASE64URL_RE.test(str) || str.length % 4 === 1) {
     throw new Error('連結編碼內容不是有效的 Base64URL。');
   }
   const padded = str.replace(/-/g, '+').replace(/_/g, '/');
   const padLen = (4 - (padded.length % 4)) % 4;
   const binary = atob(padded + '='.repeat(padLen));
-  const bytes = new Uint8Array(binary.length);
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
   for (let i = 0; i < binary.length; i++) {
     bytes[i] = binary.charCodeAt(i);
   }
   return bytes;
 }
 
-/** @param {Uint8Array} bytes */
-async function deflateRaw(bytes) {
+async function deflateRaw(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
   const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'));
   const buffer = await new Response(stream).arrayBuffer();
   return new Uint8Array(buffer);
 }
 
-/**
- * 以串流邊解壓邊計算位元組數，遇到壓縮炸彈超過上限時立即中止。
- * @param {Uint8Array} bytes
- * @param {number} [maxBytes]
- */
-async function inflateRawBounded(bytes, maxBytes = MAX_PAYLOAD_BYTES) {
+/** 以串流邊解壓邊計算位元組數，遇到壓縮炸彈超過上限時立即中止 */
+async function inflateRawBounded(
+  bytes: Uint8Array<ArrayBuffer>,
+  maxBytes: number = MAX_PAYLOAD_BYTES,
+): Promise<Uint8Array> {
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
   const reader = stream.getReader();
-  const chunks = [];
+  const chunks: Uint8Array[] = [];
   let total = 0;
   try {
     while (true) {
@@ -363,13 +342,9 @@ async function inflateRawBounded(bytes, maxBytes = MAX_PAYLOAD_BYTES) {
   return merged;
 }
 
-/**
- * 將驗證過的週課表裁掉空字串選填欄位後再壓縮，替 4–6 首歌省下珍貴網址字元預算。
- * @param {SetlistV1} valid
- */
-function compactForWire(valid) {
-  /** @type {Record<string, unknown>} */
-  const wire = {
+/** 將驗證過的週課表裁掉空字串選填欄位後再壓縮，替 4–6 首歌省下珍貴網址字元預算 */
+function compactForWire(valid: SetlistV1): Record<string, unknown> {
+  const wire: Record<string, unknown> = {
     v: valid.v,
     kind: valid.kind,
     title: valid.title,
@@ -380,8 +355,7 @@ function compactForWire(valid) {
   if (valid.demoNote) wire.demoNote = valid.demoNote;
   if (valid.demoUrl) wire.demoUrl = valid.demoUrl;
   wire.tracks = valid.tracks.map((track) => {
-    /** @type {Record<string, unknown>} */
-    const item = {
+    const item: Record<string, unknown> = {
       id: track.id,
       vid: track.vid,
       title: track.title,
@@ -395,16 +369,14 @@ function compactForWire(valid) {
   return wire;
 }
 
-/**
- * 編碼週課表為 `#set=z1...`（不支援 CompressionStream 時自動退回 `j1.`）。
- * @param {unknown} setlist
- * @returns {Promise<{token:string, fullHash:string, charLength:number, fitsUrl:boolean, payload:SetlistV1}>}
- */
-export async function encodeSetlistPayload(setlist) {
+/** 編碼週課表為 `#set=z1...`（不支援 CompressionStream 時自動退回 `j1.`） */
+export async function encodeSetlistPayload(setlist: unknown): Promise<SetlistEncodeResult> {
   const payload = validateSetlist(setlist);
-  const jsonBytes = new TextEncoder().encode(JSON.stringify(compactForWire(payload)));
+  const encoded = new TextEncoder().encode(JSON.stringify(compactForWire(payload)));
+  const jsonBytes = new Uint8Array(new ArrayBuffer(encoded.byteLength));
+  jsonBytes.set(encoded);
 
-  let token;
+  let token: string;
   if (typeof CompressionStream === 'function') {
     const compressed = await deflateRaw(jsonBytes);
     token = `z1.${bytesToBase64Url(compressed)}`;
@@ -422,12 +394,8 @@ export async function encodeSetlistPayload(setlist) {
   };
 }
 
-/**
- * 從完整網址、`#set=...` hash 或裸 token 解壓並嚴格驗證週課表。
- * @param {string} hashOrUrl
- * @returns {Promise<SetlistV1>}
- */
-export async function decodeSetlistPayload(hashOrUrl) {
+/** 從完整網址、`#set=...` hash 或裸 token 解壓並嚴格驗證週課表 */
+export async function decodeSetlistPayload(hashOrUrl: string): Promise<SetlistV1> {
   if (typeof hashOrUrl !== 'string' || !hashOrUrl.trim()) {
     throw new Error('請提供包含 #set= 的週課表連結或 token。');
   }
@@ -441,13 +409,13 @@ export async function decodeSetlistPayload(hashOrUrl) {
     token = params.get('set') || '';
   }
 
-  let jsonText;
+  let jsonText: string;
   if (token.startsWith('z1.')) {
     if (typeof DecompressionStream !== 'function') {
       throw new Error('目前瀏覽器不支援 deflate-raw 解壓，請改用 JSON 檔案匯入。');
     }
     const compressedBytes = base64UrlToBytes(token.slice(3));
-    let rawBytes;
+    let rawBytes: Uint8Array;
     try {
       rawBytes = await inflateRawBounded(compressedBytes);
     } catch (err) {
@@ -467,7 +435,7 @@ export async function decodeSetlistPayload(hashOrUrl) {
     throw new Error('無法辨識的週課表連結格式（需要 z1. 或 j1. 開頭）。');
   }
 
-  let parsed;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(jsonText);
   } catch {

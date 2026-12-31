@@ -41,9 +41,9 @@ Keep pure logic decoupled from DOM and browser APIs so modules stay easy to unit
 | [src/beat-engine.ts](src/beat-engine.ts) | Pure Logic (no DOM) | `parseYouTubeId`, anchor normalization, piecewise linear beat interpolation, 16-step accent maps (`1-5`, `conga`, `son`, `rumba`), `createSmoothClock()`. |
 | [src/share-codec.ts](src/share-codec.ts) | Pure Logic (no DOM) | Document whitelist validation, prototype-pollution guards, `z1.`/`j1.` URL hash compression, and non-destructive `mergeDocuments()`. |
 | [src/practice-automation.ts](src/practice-automation.ts) | Pure Logic (no DOM) | A-B loop lead-in / BPM count-in, ramp-up rate math, and the explicit `PracticeSessionFSM` discriminated-union state machine (`idle \| playing \| resting \| settling_seek`) returning pure side-effect commands. |
-| [src/audio-cue.js](src/audio-cue.js) | Web Audio Helper | Synthesized woodblock Clave & Conga cues + off-video rhythm previewer. |
-| [src/storage.js](src/storage.js) | Local Persistence | IndexedDB (`clavepad-v1`) primary store with `localStorage` fallback + profile storage. |
-| [src/songs.js](src/songs.js) | Seed Data | 4 preloaded real YouTube songs with `[示範範本]` demo layers (including `OYtHvS7n7ic` for `UNPLAYABLE` fallback testing). |
+| [src/audio-cue.ts](src/audio-cue.ts) | Web Audio Helper | Synthesized woodblock Clave & Conga cues + off-video rhythm previewer. |
+| [src/storage.ts](src/storage.ts) | Local Persistence | IndexedDB (`clavepad-v1`) primary store with `localStorage` fallback + profile storage. |
+| [src/songs.ts](src/songs.ts) | Seed Data | 4 preloaded real YouTube songs with `[示範範本]` demo layers (including `OYtHvS7n7ic` for `UNPLAYABLE` fallback testing). |
 | [src/app.js](src/app.js) | Web Controller | YouTube IFrame + local media dual-engine playback, keyboard/touch controls, subtractive filters, Peek-to-Check, and DOM rendering. |
 
 ---
