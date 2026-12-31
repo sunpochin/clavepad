@@ -1,6 +1,22 @@
-/* 檔案用途：預載使用者指定的 4 首真實 Salsa YouTube 歌曲與明確標示為 [示範範本] 的三層共筆初始結構。所在層：資料種子層。主要關聯：app.js、share-codec.js。 */
+/* 檔案用途：預載使用者指定的 4 首真實 Salsa YouTube 歌曲與明確標示為 [示範範本] 的三層共筆初始結構。所在層：資料種子層。主要關聯：app.js、share-codec.ts。 */
 
-export const PRESET_SONGS = [
+import type { ClaveType } from './beat-engine.js';
+import type { BeatMapDocument } from './share-codec.js';
+
+export interface PresetSong {
+  vid: string;
+  title: string;
+  channel: string;
+  durationSec: number;
+  durationLabel: string;
+  embedCheck: 'ok' | 'blocked';
+  embedNote: string;
+  defaultClaveType: ClaveType;
+  defaultBpm: number;
+  doc: BeatMapDocument;
+}
+
+export const PRESET_SONGS: readonly PresetSong[] = [
   {
     vid: 'HEv0iBz4Xlc',
     title: 'CALLE VAPOR - NOCHECITA',
@@ -199,7 +215,7 @@ export const PRESET_SONGS = [
 ];
 
 /** 建立任意新 YouTube 影片或本機檔案的空白共筆骨架 */
-export function createBlankDocument(vid, title = '') {
+export function createBlankDocument(vid: string, title: string = ''): BeatMapDocument {
   return {
     v: 1,
     vid,
@@ -212,6 +228,6 @@ export function createBlankDocument(vid, title = '') {
   };
 }
 
-export function findPresetByVid(vid) {
+export function findPresetByVid(vid: string): PresetSong | null {
   return PRESET_SONGS.find((song) => song.vid === vid) || null;
 }

@@ -1,16 +1,44 @@
-/* 檔案用途：輕量 Web Audio 打擊提示音（Clave 木魚、Conga Open/Slap、第 1 拍）與免影片節拍試聽器。所在層：音訊輔助模組。主要關聯：beat-engine.js、app.js。 */
+/* 檔案用途：輕量 Web Audio 打擊提示音（Clave 木魚、Conga Open/Slap、第 1 拍）與免影片節拍試聽器。所在層：音訊輔助模組。主要關聯：beat-engine.ts、app.js。 */
 
-import { getAccentMap } from './beat-engine.js';
+import {
+  getAccentMap,
+  type AccentFilter,
+  type ClaveDirection,
+  type ClaveType,
+} from './beat-engine.js';
 
-export function createAudioCueEngine() {
-  /** @type {AudioContext | null} */
-  let ctx = null;
+export interface AudioCuePreviewConfig {
+  bpm: number;
+  getFilter: () => AccentFilter | string;
+  getClaveType: () => ClaveType | string;
+  getClaveDir: () => ClaveDirection | string;
+  onStep: (step: number) => void;
+  onStop: () => void;
+}
+
+export interface AudioCueEngine {
+  unlock(): AudioContext | null;
+  triggerStep(
+    step: number,
+    filter: AccentFilter | string,
+    claveType: ClaveType | string,
+    claveDir: ClaveDirection | string,
+  ): void;
+  startPreview(cfg: AudioCuePreviewConfig): () => void;
+  stopPreview(): void;
+  isPreviewing(): boolean;
+  setVolume(next: number): void;
+  suspend(): void;
+}
+
+export function createAudioCueEngine(): AudioCueEngine {
+  let ctx: AudioContext | null = null;
   let volume = 0.45;
   let previewTimer = 0;
   let previewing = false;
   let previewStep = 0;
 
-  function ensureContext() {
+  function ensureContext(): AudioContext | null {
     if (typeof AudioContext === 'undefined') return null;
     if (!ctx || ctx.state === 'closed') {
       ctx = new AudioContext();
@@ -22,7 +50,7 @@ export function createAudioCueEngine() {
   }
 
   /** 合成木魚 Clave 敲擊聲（帶通雜訊＋高頻正弦共鳴） */
-  function playClave(audioCtx, atTime, gainScale = 1) {
+  function playClave(audioCtx: AudioContext, atTime: number, gainScale: number = 1): void {
     const osc = audioCtx.createOscillator();
     const osc2 = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
@@ -43,7 +71,7 @@ export function createAudioCueEngine() {
   }
 
   /** 合成 Conga Open Tone（溫暖皮膜低頻滑音，辨識 4/4& 與 8/8&） */
-  function playCongaOpen(audioCtx, atTime, gainScale = 1) {
+  function playCongaOpen(audioCtx: AudioContext, atTime: number, gainScale: number = 1): void {
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.type = 'sine';
@@ -59,7 +87,7 @@ export function createAudioCueEngine() {
   }
 
   /** 合成 Conga Slap（2/6 拍清脆短促拍邊聲） */
-  function playCongaSlap(audioCtx, atTime, gainScale = 1) {
+  function playCongaSlap(audioCtx: AudioContext, atTime: number, gainScale: number = 1): void {
     const len = Math.floor(audioCtx.sampleRate * 0.045);
     const buffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -81,7 +109,7 @@ export function createAudioCueEngine() {
   }
 
   /** 合成第 1 / 5 拍柔和提醒音（區分重起） */
-  function playDownbeat(audioCtx, atTime, isBeatOne) {
+  function playDownbeat(audioCtx: AudioContext, atTime: number, isBeatOne: boolean): void {
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.type = 'sine';
@@ -95,7 +123,12 @@ export function createAudioCueEngine() {
   }
 
   /** 觸發單一格的重音音效，依當前教學濾鏡決定只響哪一層 */
-  function triggerStep(step, filter, claveType, claveDir) {
+  function triggerStep(
+    step: number,
+    filter: AccentFilter | string,
+    claveType: ClaveType | string,
+    claveDir: ClaveDirection | string,
+  ): void {
     const audioCtx = ensureContext();
     if (!audioCtx || audioCtx.state !== 'running') return;
     const accents = getAccentMap(filter, claveType, claveDir);
@@ -116,7 +149,7 @@ export function createAudioCueEngine() {
     }
   }
 
-  function stopPreview() {
+  function stopPreview(): void {
     if (previewTimer) {
       window.clearInterval(previewTimer);
       previewTimer = 0;
@@ -127,9 +160,8 @@ export function createAudioCueEngine() {
 
   /**
    * 無影片節拍試聽：讓老師或學生直接感受某種濾鏡與 Clave 拍型。
-   * @param {{bpm:number, getFilter:()=>string, getClaveType:()=>string, getClaveDir:()=>string, onStep:(step:number)=>void, onStop:()=>void}} cfg
    */
-  function startPreview(cfg) {
+  function startPreview(cfg: AudioCuePreviewConfig): () => void {
     stopPreview();
     ensureContext();
     previewing = true;
@@ -152,14 +184,14 @@ export function createAudioCueEngine() {
     };
   }
 
-  function suspend() {
+  function suspend(): void {
     stopPreview();
     if (ctx && ctx.state === 'running') {
       void ctx.suspend().catch(() => {});
     }
   }
 
-  function setVolume(next) {
+  function setVolume(next: number): void {
     if (Number.isFinite(next)) volume = Math.max(0, Math.min(1, next));
   }
 
