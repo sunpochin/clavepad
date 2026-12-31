@@ -1,0 +1,86 @@
+/* 檔案用途：CSS 分層宣告、基礎 reset 與暖色 Afro-Cuban 設計代幣（tokens）。所在層：樣式層。主要關聯：scripts/build.ts、server.ts、index.html。 */
+@layer reset, tokens, base, layout, components, utilities;
+
+@layer reset {
+  /* 避免萬用 * 重設影響元件層與瀏覽器原生行為 */
+  html, body, h1, h2, h3, p, ul, ol, figure, blockquote, fieldset {
+    margin: 0;
+    padding: 0;
+  }
+
+  html {
+    box-sizing: border-box;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  *, *::before, *::after {
+    box-sizing: inherit;
+  }
+
+  ul, ol {
+    list-style: none;
+  }
+
+  button, input, select, textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  fieldset {
+    border: 0;
+  }
+}
+
+@layer tokens {
+  :root {
+    /* 暖色打擊樂工作室配色：高對比、溫潤紙張質感，避免霓虹紫黑 */
+    --bg-canvas: #f6f1e7;
+    --bg-surface: #fffdf8;
+    --bg-subtle: #efe7d8;
+    --bg-inset: #eae0ce;
+
+    --ink-primary: #1e1814;
+    --ink-secondary: #584c42;
+    --ink-muted: #6e6156;
+
+    --line-hairline: #dfd4c2;
+    --line-strong: #c9baa4;
+
+    /* 教學語意色彩（同時搭配形狀與符號，不單靠顏色傳達） */
+    --accent-downbeat: #c84326;
+    --accent-downbeat-soft: #fae7e2;
+    --accent-conga: #a85e0a;
+    --accent-conga-soft: #faeedc;
+    --accent-clave: #0e6f6c;
+    --accent-clave-soft: #e0f1ef;
+    --accent-student: #2f4f6f;
+    --accent-student-soft: #e5edf4;
+    --accent-break: #8f3a2e;
+    --accent-break-soft: #f6e4e1;
+
+    --danger-bg: #fceae6;
+    --danger-line: #d47b67;
+    --danger-ink: #7d2412;
+
+    --ok-bg: #e3f2ed;
+    --ok-ink: #115847;
+
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 16px;
+    --radius-pill: 999px;
+
+    --shadow-card: 0 1px 2px rgba(30, 24, 20, 0.05), 0 8px 24px -18px rgba(30, 24, 20, 0.22);
+    --shadow-lift: 0 12px 32px -12px rgba(30, 24, 20, 0.26);
+
+    --font-sans: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, -apple-system, sans-serif;
+    --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+
+    --space-1: 0.25rem;
+    --space-2: 0.5rem;
+    --space-3: 0.75rem;
+    --space-4: 1rem;
+    --space-5: 1.25rem;
+    --space-6: 1.5rem;
+  }
+}

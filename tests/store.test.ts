@@ -275,13 +275,14 @@ describe('createClaveStore', () => {
     expect(store.getState().doc?.loop).toEqual({ aMs: 5000, bMs: null });
     expect(store.getState().loopEnabled).toBe(false);
 
-    const appSource = await Bun.file(new URL('../src/app.js', import.meta.url)).text();
+    const appSource = await Bun.file(new URL('../src/app.ts', import.meta.url)).text();
+    const playerSource = await Bun.file(new URL('../src/ui/player-controller.ts', import.meta.url)).text();
     expect(appSource).toContain("store.subscribe('section'");
-    expect(appSource).toContain('state.activeYtVid = vid;');
-    expect(appSource).toContain('state.activeYtLoadGen = loadGen;');
-    expect(appSource).toContain('isActiveYtEvent');
+    expect(playerSource).toContain('state.activeYtVid = vid;');
+    expect(playerSource).toContain('state.activeYtLoadGen = loadGen;');
+    expect(playerSource).toContain('isActiveYtEvent');
     expect(appSource).toContain("if (meta.op === 'set-enabled')");
-    expect(appSource).not.toContain('loadGen > 0 &&');
-    expect(appSource).toMatch(/function mountLocalMedia\(file\) \{[\s\S]{0,300}store\.beginSongLoad\(\)/);
+    expect(playerSource).not.toContain('loadGen > 0 &&');
+    expect(playerSource).toMatch(/function mountLocalMedia\(file: File\): void \{[\s\S]{0,300}store\.beginSongLoad\(\)/);
   });
 });

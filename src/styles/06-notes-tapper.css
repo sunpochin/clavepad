@@ -1,0 +1,382 @@
+/* 檔案用途：老師打拍工作區、三層共筆面板與秒標脈動提示樣式。所在層：樣式層。主要關聯：scripts/build.ts、server.ts、src/ui/notes-ui.ts。 */
+@layer components {
+  /* 老師打拍工作區 */
+  .tapper-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    cursor: pointer;
+    font-weight: 800;
+    list-style: none;
+  }
+
+  .tapper-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .tapper-summary-title::before {
+    content: "▸ ";
+    color: var(--accent-downbeat);
+  }
+
+  details[open] > .tapper-summary .tapper-summary-title::before {
+    content: "▾ ";
+  }
+
+  .tapper-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    margin-top: var(--space-3);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--line-hairline);
+  }
+
+  .tapper-intro {
+    font-size: 0.84rem;
+    color: var(--ink-secondary);
+  }
+
+  .tapper-controls, .tapper-settings {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .tapper-settings label {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    max-inline-size: 100%;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--ink-secondary);
+  }
+
+  .tapper-settings select, .tapper-settings input {
+    max-inline-size: 100%;
+    min-inline-size: 0;
+    padding: 0.34rem 0.55rem;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    font-size: 0.82rem;
+  }
+
+  .tapper-settings input[type="number"] {
+    width: 4.5rem;
+    font-family: var(--font-mono);
+  }
+
+  .anchor-list {
+    display: grid;
+    gap: 0.45rem;
+    max-block-size: 240px;
+    overflow-y: auto;
+  }
+
+  .anchor-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+    padding: 0.42rem 0.6rem;
+    background: var(--bg-canvas);
+    border: 1px solid var(--line-hairline);
+    border-radius: var(--radius-sm);
+    font-size: 0.82rem;
+  }
+
+  .anchor-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+  }
+
+  .mini-btn {
+    padding: 0.2rem 0.48rem;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    background: var(--bg-surface);
+    font-size: 0.76rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .mini-btn:hover {
+    background: var(--bg-subtle);
+  }
+
+  /* 右欄：三層共筆面板 */
+  .notes-column {
+    gap: var(--space-3);
+    display: grid;
+  }
+
+  .notes-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  .notes-sub {
+    font-size: 0.78rem;
+    color: var(--ink-muted);
+  }
+
+  .unlock-teacher-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--accent-downbeat);
+  }
+
+  .note-form {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    background: var(--bg-canvas);
+    border: 1px solid var(--line-hairline);
+    border-radius: var(--radius-md);
+  }
+
+  .note-form-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8rem;
+  }
+
+  .note-form-row label {
+    color: var(--ink-secondary);
+    font-weight: 600;
+  }
+
+  .note-form-row input[type="text"] {
+    width: 5.1rem;
+    padding: 0.32rem 0.48rem;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    background: var(--bg-surface);
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+  }
+
+  .tag-picker {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    flex: 1;
+  }
+
+  .tag-chip {
+    padding: 0.24rem 0.58rem;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-pill);
+    background: var(--bg-surface);
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: var(--ink-secondary);
+    cursor: pointer;
+  }
+
+  .tag-chip[aria-pressed="true"] {
+    background: var(--ink-primary);
+    border-color: var(--ink-primary);
+    color: #fffdf8;
+  }
+
+  .tag-stamp-hint {
+    font-size: 0.76rem;
+    line-height: 1.4;
+  }
+
+  .note-submit-row {
+    align-items: stretch;
+  }
+
+  .note-submit-row textarea {
+    flex: 1 1 180px;
+    padding: 0.45rem 0.65rem;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    resize: vertical;
+    min-block-size: 3.1rem;
+    font-size: 0.86rem;
+  }
+
+  .notes-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid var(--line-hairline);
+  }
+
+  .filter-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--ink-secondary);
+  }
+
+  .filter-group select {
+    padding: 0.28rem 0.5rem;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    background: var(--bg-surface);
+    font-size: 0.8rem;
+  }
+
+  .notes-list {
+    display: grid;
+    gap: 0.65rem;
+    overflow-y: auto;
+    padding-inline-end: 0.15rem;
+    align-content: start;
+  }
+
+  @media (min-width: 1024px) {
+    .notes-list {
+      flex: 1;
+      min-block-size: 0;
+    }
+  }
+
+  .note-card {
+    display: grid;
+    gap: 0.45rem;
+    padding: 0.72rem 0.82rem;
+    border: 1px solid var(--line-hairline);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    transition: border-color 140ms ease, background-color 140ms ease;
+  }
+
+  .note-card.is-active {
+    border-color: var(--accent-downbeat);
+    background: #fff9f5;
+    box-shadow: 0 0 0 1px rgba(200, 67, 38, 0.25);
+  }
+
+  /* 剛秒標建立的新筆記卡：降低動態偏好下僅保留靜態高對比標示，無偏好時才播放微幅脈動 */
+  .note-card.is-just-stamped {
+    border-color: var(--accent-conga);
+    background: var(--accent-conga-soft);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .note-card.is-just-stamped {
+      animation: note-stamp-pulse 750ms ease-out;
+    }
+  }
+
+  @keyframes note-stamp-pulse {
+    0% {
+      transform: scale(0.985);
+      box-shadow: 0 0 0 3px rgba(168, 94, 10, 0.35);
+    }
+    100% {
+      transform: scale(1);
+      box-shadow: 0 0 0 0 rgba(168, 94, 10, 0);
+    }
+  }
+
+  .note-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.35rem;
+  }
+
+  .note-card-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .time-jump-btn {
+    padding: 0.16rem 0.5rem;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    background: var(--bg-canvas);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.76rem;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .time-jump-btn:hover {
+    background: var(--bg-subtle);
+  }
+
+  .layer-pill {
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 0.12rem 0.48rem;
+    border-radius: var(--radius-pill);
+  }
+
+  .layer-pill-teacher {
+    background: var(--accent-downbeat-soft);
+    color: var(--accent-downbeat);
+  }
+
+  .layer-pill-student {
+    background: var(--accent-student-soft);
+    color: var(--accent-student);
+  }
+
+  .note-tag-pill {
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 0.12rem 0.48rem;
+    border-radius: var(--radius-pill);
+    background: var(--bg-subtle);
+    color: var(--ink-secondary);
+  }
+
+  .note-tag-conga { background: var(--accent-conga-soft); color: var(--accent-conga); }
+  .note-tag-clave { background: var(--accent-clave-soft); color: var(--accent-clave); }
+  .note-tag-break { background: var(--accent-break-soft); color: var(--accent-break); }
+
+  .note-text {
+    font-size: 0.88rem;
+    line-height: 1.5;
+    color: var(--ink-primary);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .note-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .notes-empty {
+    padding: var(--space-4);
+    text-align: center;
+    color: var(--ink-muted);
+    font-size: 0.86rem;
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--radius-md);
+  }
+
+}

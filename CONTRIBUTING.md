@@ -44,7 +44,10 @@ Keep pure logic decoupled from DOM and browser APIs so modules stay easy to unit
 | [src/audio-cue.ts](src/audio-cue.ts) | Web Audio Helper | Synthesized woodblock Clave & Conga cues + off-video rhythm previewer. |
 | [src/storage.ts](src/storage.ts) | Local Persistence | IndexedDB (`clavepad-v1`) primary store with `localStorage` fallback + profile storage. |
 | [src/songs.ts](src/songs.ts) | Seed Data | 4 preloaded real YouTube songs with `[示範範本]` demo layers (including `OYtHvS7n7ic` for `UNPLAYABLE` fallback testing). |
-| [src/app.js](src/app.js) | Web Controller | YouTube IFrame + local media dual-engine playback, keyboard/touch controls, subtractive filters, Peek-to-Check, and DOM rendering. |
+| [src/store.ts](src/store.ts) | Pure State (no DOM) | Thin topic pub/sub store (`loop`, `speed`, `song`, `doc`, `section`) with monotonic `songLoadGen` and invariant checks. |
+| [src/app.ts](src/app.ts) | Web Bootstrap | Thin entry point wiring `store`, `PracticeSessionFSM`, `smoothClock`, global hotkeys, and the 6 DI controllers under [src/ui/](src/ui/). |
+| [src/ui/](src/ui/) | UI Controllers | Vertical slices: `dom.ts`, `player-controller.ts`, `visualizer-ui.ts`, `timeline-ui.ts`, `loop-ui.ts`, `notes-ui.ts`, `dialogs-ui.ts`. |
+| [src/styles/](src/styles/) | Componentized CSS | Ordered CSS `@layer` partials (`00-reset-tokens.css`–`08-utilities.css`), deterministically concatenated into `/src/style.css` by `scripts/build.ts` and `server.ts`. |
 
 ---
 
@@ -53,7 +56,7 @@ Keep pure logic decoupled from DOM and browser APIs so modules stay easy to unit
 1. **$0 Zero-Backend Architecture**: Everything runs statically in the browser (`index.html` + `src/` + IndexedDB/localStorage + `#m=` URL hashes). Do **not** add backend databases, user accounts, telemetry, analytics, ads, or paid APIs.
 2. **Dual-Scope Licensing**: Software code is **MIT**; the `v: 1` BeatMap JSON schema specification is **CC0 1.0**. Do not introduce incompatible copyleft dependencies or proprietary SDKs.
 3. **Strict `textContent`-Only Rendering (No XSS)**: All user-supplied or URL-imported strings (`title`, `author`, `text`, `id`, error messages) **must** be rendered via `textContent` or safe DOM properties — never `innerHTML` or `insertAdjacentHTML` with untrusted data.
-4. **Prototype-Pollution & Payload Guards**: External JSON / `#m=` inputs must pass `validateDocument()` in [src/share-codec.js](src/share-codec.js), rejecting `__proto__`, `constructor`, `prototype`, circular refs, oversized payloads (`> 512 KiB`), and out-of-range counts (while `cleanString()` truncates string fields like `text`/`title`/`author`/`id` to their max lengths).
+4. **Prototype-Pollution & Payload Guards**: External JSON / `#m=` inputs must pass `validateDocument()` in [src/share-codec.ts](src/share-codec.ts), rejecting `__proto__`, `constructor`, `prototype`, circular refs, oversized payloads (`> 512 KiB`), and out-of-range counts (while `cleanString()` truncates string fields like `text`/`title`/`author`/`id` to their max lengths).
 5. **Non-Destructive Layer Merging**: Importing a shared link must never overwrite or delete existing local student notes (`mergeDocuments()` renames incoming `student` layers colliding with `localStudentId` such as `student-local` and deduplicates notes by `note.id`).
 6. **Subtractive UI Philosophy**: Show only what helps the dancer's ear right now (filter layers, Peek-to-Check frosted glass). Avoid turning the screen into a noisy DAW timeline.
 7. **Privacy — No Private Videos or PII**: Never commit real student/teacher recordings, private class videos, real personal data, local absolute filenames, or secrets to Git, tests, issues, or PRs. Use synthetic fixtures or public YouTube IDs only.

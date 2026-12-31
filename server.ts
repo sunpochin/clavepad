@@ -1,6 +1,7 @@
 /* 檔案用途：ClavePad 本地靜態開發伺服器（提供正確 MIME、Referrer-Policy 與允許 YouTube 嵌入之 CSP）。所在層：開發伺服器。主要關聯：index.html、src/*。 */
 
 import path from 'node:path';
+import { concatenateStylesDir } from './scripts/build.ts';
 
 const PORT = Number(process.env.PORT || 4173);
 const ROOT = path.resolve(import.meta.dir);
@@ -63,6 +64,17 @@ const server = Bun.serve({
     const ext = path.extname(filePath).toLowerCase();
     const file = Bun.file(filePath);
     if (!(await file.exists())) {
+      // 請求 /src/style.css 時即時串接 src/styles/*.css，讓本地開發與 dist/ 建置結果完全一致
+      if (filePath === path.join(ROOT, 'src', 'style.css')) {
+        const bundledCss = await concatenateStylesDir(path.join(ROOT, 'src', 'styles'));
+        return new Response(bundledCss, {
+          status: 200,
+          headers: {
+            ...HEADERS,
+            'Content-Type': MIME['.css'],
+          },
+        });
+      }
       // 請求 /src/*.js 但磁碟上已遷移為 .ts 時，即時轉譯為瀏覽器 ES Module
       if (ext === '.js') {
         const tsPath = `${filePath.slice(0, -3)}.ts`;
