@@ -95,6 +95,7 @@ export async function concatenateStylesDir(stylesDir: string): Promise<string> {
 export async function buildSrcDir(
   srcDir: string,
   destDir: string,
+  isRoot = true,
 ): Promise<{ count: number; bytes: number }> {
   await mkdir(destDir, { recursive: true });
   let count = 0;
@@ -105,7 +106,8 @@ export async function buildSrcDir(
   for (const entry of entries) {
     const srcPath = path.join(srcDir, entry.name);
     if (entry.isDirectory()) {
-      if (entry.name === 'styles') {
+      // 僅將頂層 src/styles/ 合併為 dist/src/style.css，避免子目錄同名 styles/ 被誤合併
+      if (isRoot && entry.name === 'styles') {
         if (fileNames.has('style.css')) {
           throw new Error(`重複樣式來源：${srcPath} 與 style.css 不可同時存在。`);
         }
@@ -117,7 +119,7 @@ export async function buildSrcDir(
         bytes += info.size;
         continue;
       }
-      const sub = await buildSrcDir(srcPath, path.join(destDir, entry.name));
+      const sub = await buildSrcDir(srcPath, path.join(destDir, entry.name), false);
       count += sub.count;
       bytes += sub.bytes;
     } else if (entry.isFile()) {

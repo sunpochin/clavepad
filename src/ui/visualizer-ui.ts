@@ -439,7 +439,7 @@ export function createVisualizerUi(deps: VisualizerUiDeps) {
         if (!cueEngine.isPreviewing()) {
           renderClockFrame(deps.getCurrentTimeMs());
         } else {
-          renderFootworkRow(Math.max(0, state.lastPreviewStep), 8);
+          renderFootworkRow(state.lastPreviewStep, 8);
         }
         const label = state.profile.footworkMode === 'on1'
           ? 'LA On1'
@@ -479,13 +479,15 @@ export function createVisualizerUi(deps: VisualizerUiDeps) {
       state.audioCueEnabled = els.audioCueToggle.checked;
       if (state.audioCueEnabled) cueEngine.unlock();
       state.lastCueKey = '';
+      say(state.audioCueEnabled ? '已開啟輕量提示音（會配合目前濾鏡敲響）。' : '已關閉提示音。');
     });
     els.audioCueVolume.addEventListener('input', () => {
-      cueEngine.setVolume(Number(els.audioCueVolume.value));
+      // 滑桿範圍為 0–100，但 AudioCueEngine 期望 0–1 線性音量
+      cueEngine.setVolume(Number(els.audioCueVolume.value) / 100);
     });
     els.audioCueOffset.addEventListener('input', () => {
       state.audioCueOffsetMs = Number(els.audioCueOffset.value) || 0;
-      els.audioCueOffsetOut.textContent = `${state.audioCueOffsetMs} ms`;
+      els.audioCueOffsetOut.textContent = `${state.audioCueOffsetMs > 0 ? '+' : ''}${state.audioCueOffsetMs} ms`;
     });
   }
 

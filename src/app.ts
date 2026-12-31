@@ -93,6 +93,7 @@ visualizer = createVisualizerUi({
 timeline = createTimelineUi({
   els,
   state,
+  getCurrentTimeMs: () => player.getCurrentTimeMs(),
   getPlayerDurationMs: () => player.getPlayerDurationMs(),
   getPresetDurationSec: () => player.getPresetDurationSec(),
   seekToMs: (ms, opts) => player.seekToMs(ms, opts),

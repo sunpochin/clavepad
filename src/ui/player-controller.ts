@@ -3,6 +3,7 @@
 import {
   clampBpm,
   evaluateBeatPosition,
+  normalizeAnchors,
   parseYouTubeId,
 } from '../beat-engine.js';
 import { fetchCommunityBeatMap } from '../catalog.js';
@@ -460,11 +461,15 @@ export function createPlayerController(deps: PlayerControllerDeps) {
 
   function showPlayerError(code: number, customMsg = ''): void {
     const vid = state.doc?.vid || '';
-    els.errorTitle.textContent = code === 153
-      ? 'YouTube 嵌入驗證被拒（Error 153）'
-      : '無法直接嵌入此 YouTube 影片';
-    els.errorDetail.textContent = customMsg || YT_ERRORS[code] || `播放器回傳錯誤碼 ${code}。請改開 YouTube 觀看，或選用本機音檔繼續套用節拍視覺化與共筆。`;
-    els.errorYtLink.href = vid ? `https://www.youtube.com/watch?v=${encodeURIComponent(vid)}` : 'https://www.youtube.com';
+    els.errorTitle.textContent = '這支 YouTube 影片目前無法在嵌入框播放';
+    els.errorDetail.textContent = customMsg || YT_ERRORS[code] || `YouTube 播放器回報錯誤（Error ${code}）。`;
+    // 僅對合法 11 碼 YouTube ID 顯示外部開啟連結，避免空值或異常字串導向無效網址
+    if (vid && /^[A-Za-z0-9_-]{11}$/.test(vid)) {
+      els.errorYtLink.href = `https://www.youtube.com/watch?v=${encodeURIComponent(vid)}`;
+      els.errorYtLink.hidden = false;
+    } else {
+      els.errorYtLink.hidden = true;
+    }
     els.errorBanner.hidden = false;
   }
 
@@ -944,8 +949,9 @@ export function createPlayerController(deps: PlayerControllerDeps) {
     els.playPauseBtn.addEventListener('click', togglePlayPause);
     els.prevPhraseBtn.addEventListener('click', () => {
       const t = getCurrentTimeMs();
-      const anchors = (state.doc?.anchors || []).filter((a) => a.ms < t - 350);
-      const prev = anchors.at(-1);
+      // 先正規化排序，避免未排序 anchors 導致倒退至錯誤樂句；保留 400ms 連按防抖門檻
+      const anchors = normalizeAnchors(state.doc?.anchors || []);
+      const prev = [...anchors].reverse().find((a) => a.ms < t - 400);
       if (prev) {
         seekToMs(prev.ms);
       } else {

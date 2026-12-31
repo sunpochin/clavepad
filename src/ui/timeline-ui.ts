@@ -17,6 +17,7 @@ import { TAG_LABELS, type AppElements, type AppState } from './dom.js';
 export interface TimelineUiDeps {
   els: AppElements;
   state: AppState;
+  getCurrentTimeMs: () => number;
   getPlayerDurationMs: () => number;
   getPresetDurationSec: () => number;
   seekToMs: (ms: number, opts?: { internal?: boolean }) => void;
@@ -183,14 +184,14 @@ export function createTimelineUi(deps: TimelineUiDeps) {
     }
 
     let selectedMarker: TimelineMarker | null = null;
-    let focusTargetBtn: HTMLButtonElement | null = null;
-    const markerNodes = model.markers.map((marker) => {
+    let focusTargetIndex = -1;
+    const markerNodes = model.markers.map((marker, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       const isSelected = matchesSelectedTimelineNote(marker.layerId, marker.id);
       if (isSelected) selectedMarker = marker;
       if (focusedMarker && focusedMarker.layerId === marker.layerId && focusedMarker.noteId === marker.id) {
-        focusTargetBtn = btn;
+        focusTargetIndex = idx;
       }
       btn.className = `timeline-marker timeline-marker-${marker.role}${isSelected ? ' is-selected' : ''}`;
       btn.dataset.layerId = marker.layerId;
@@ -204,7 +205,8 @@ export function createTimelineUi(deps: TimelineUiDeps) {
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         if (ev.shiftKey) {
-          const range = resolveNoteLoopRange(marker, state.doc!, state.timelineDurationMs);
+          if (!state.doc) return;
+          const range = resolveNoteLoopRange(marker, state.doc, state.timelineDurationMs);
           state.selectedTimelineNote = { layerId: marker.layerId, noteId: marker.id };
           deps.applyLoopRange(range.aMs, range.bMs, formatNoteLoopMessage(marker, range));
           return;
@@ -216,14 +218,23 @@ export function createTimelineUi(deps: TimelineUiDeps) {
     });
     els.timelineMarkers.replaceChildren(...markerNodes);
 
-    if (selectedMarker) {
-      openTimelinePopover(selectedMarker);
+    // 先還原焦點再同步 popover 與播放頭，避免切歌或載入中繼資料後播放頭停在舊比例
+    const focusTargetBtn = focusTargetIndex >= 0 ? markerNodes[focusTargetIndex] : null;
+    if (focusTargetBtn) {
+      focusTargetBtn.focus();
+    }
+
+    if (state.selectedTimelineNote) {
+      if (selectedMarker) {
+        openTimelinePopover(selectedMarker);
+      } else {
+        closeTimelinePopover();
+      }
     } else {
-      closeTimelinePopover();
+      els.timelineNoteRange.hidden = true;
     }
-    if (focusTargetBtn !== null) {
-      (focusTargetBtn as HTMLButtonElement).focus();
-    }
+
+    syncTimelinePlayhead(deps.getCurrentTimeMs());
   }
 
   function maybeRefreshTimelineForDuration(): void {

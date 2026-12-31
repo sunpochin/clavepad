@@ -73,4 +73,20 @@ describe('CSS 分檔串接建置管線', () => {
       await rm(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it('僅合併頂層 src/styles/，子目錄同名 styles/ 仍維持原目錄結構', async () => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'clavepad-css-nested-'));
+    try {
+      const srcDir = path.join(tmpRoot, 'src');
+      const destDir = path.join(tmpRoot, 'dist/src');
+      await mkdir(path.join(srcDir, 'sub/styles'), { recursive: true });
+      await writeFile(path.join(srcDir, 'sub/styles/widget.css'), '.w { color: green; }\n');
+
+      await buildSrcDir(srcDir, destDir);
+      const emitted = await readdir(path.join(destDir, 'sub/styles'));
+      expect(emitted).toEqual(['widget.css']);
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });
