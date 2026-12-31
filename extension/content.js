@@ -187,6 +187,8 @@
     let rafId = null;
     let videoObserver = null;
     let videoObserverTimer = null;
+    // 僅在 EQ 啟用期間獨立監測 <video> 替換／離樹，確保面板收合停止 rAF 後仍能即時清除過期 EQ 徽章與增益
+    let eqVideoObserver = null;
     let statusMessage = '';
     let routeGeneration = 0;
 
@@ -294,8 +296,36 @@
     };
     const onVideoRateChange = () => renderFrame(getVideoTimeMs());
 
+    function stopEqVideoObserver() {
+      if (eqVideoObserver) {
+        eqVideoObserver.disconnect();
+        eqVideoObserver = null;
+      }
+    }
+
+    function syncEqVideoObserver() {
+      if (eqMode === 'bypass' || !videoEl || !currentVid || !currentDoc || !document.body) {
+        stopEqVideoObserver();
+        return;
+      }
+      if (eqVideoObserver || typeof MutationObserver !== 'function') return;
+      eqVideoObserver = new MutationObserver(() => {
+        if (!videoEl || eqMode === 'bypass') {
+          stopEqVideoObserver();
+          return;
+        }
+        const candidate = document.querySelector('video.html5-main-video');
+        if (!videoEl.isConnected || (candidate && candidate !== videoEl)) {
+          unbindVideo();
+          watchForVideo();
+        }
+      });
+      eqVideoObserver.observe(document.body, { childList: true, subtree: true });
+    }
+
     function unbindVideo() {
       stopRaf();
+      stopEqVideoObserver();
       if (videoObserver) {
         videoObserver.disconnect();
         videoObserver = null;
@@ -756,6 +786,7 @@
         return;
       }
       eqMode = res.mode;
+      syncEqVideoObserver();
       renderControls();
       if (!res.ok) {
         setStatus(res.message || '無法切換 EQ 濾鏡，已維持原音。', 'error');

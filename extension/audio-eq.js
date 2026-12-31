@@ -212,10 +212,51 @@ export function createYouTubeAudioEq(options = {}) {
         }
         activeVideo = null;
         currentMode = 'bypass';
+        const isVideoAttached = Boolean(videoEl && chains.has(videoEl));
+        // 未接管影片維持懶載入；已接管影片若 AudioContext 為 suspended / interrupted，切回原音時也須嘗試喚醒以免持續靜音
+        if (isVideoAttached && audioCtx) {
+          if (audioCtx.state === 'closed') {
+            return {
+              ok: false,
+              mode: 'bypass',
+              attached: true,
+              reason: 'context-closed',
+              message: '音訊處理內容已被瀏覽器關閉，請重新整理分頁後再試。',
+            };
+          }
+          if (audioCtx.state !== 'running' && typeof audioCtx.resume === 'function') {
+            try {
+              await audioCtx.resume();
+            } catch {
+              // 交由下方 state 檢查統一回報失敗，並保留播放／可見性事件後續重試喚醒
+            }
+            if (seq !== requestSeq) {
+              return { ok: true, stale: true, mode: currentMode };
+            }
+            if (audioCtx.state === 'closed') {
+              return {
+                ok: false,
+                mode: 'bypass',
+                attached: true,
+                reason: 'context-closed',
+                message: '音訊處理內容已被瀏覽器關閉，請重新整理分頁後再試。',
+              };
+            }
+            if (audioCtx.state !== 'running') {
+              return {
+                ok: false,
+                mode: 'bypass',
+                attached: true,
+                reason: 'context-suspended',
+                message: '已切回原音，但瀏覽器尚未解鎖音訊處理，請先點擊影片播放或稍後重試。',
+              };
+            }
+          }
+        }
         return {
           ok: true,
           mode: 'bypass',
-          attached: Boolean(videoEl && chains.has(videoEl)),
+          attached: isVideoAttached,
         };
       }
 

@@ -297,6 +297,23 @@ describe('createYouTubeAudioEq Web Audio 控制器', () => {
     expect(dryGain.gain.value).toBe(1);
     expect(lpGain.gain.value).toBe(0);
     expect(hpGain.gain.value).toBe(0);
+
+    // 已接管影片在 suspended 時切回原音須嘗試 resume，失敗仍誠實回報錯誤；成功後回報 ok: true
+    const bypassFailRes = await attachedEq.setMode('bypass', videoC);
+    expect(bypassFailRes.ok).toBe(false);
+    expect(bypassFailRes.mode).toBe('bypass');
+    expect(bypassFailRes.attached).toBe(true);
+    expect(bypassFailRes.reason).toBe('context-suspended');
+
+    allowResume = true;
+    const bypassOkRes = await attachedEq.setMode('bypass', videoC);
+    expect(bypassOkRes).toEqual({ ok: true, mode: 'bypass', attached: true });
+
+    // closed 狀態下對已接管影片切回原音亦須誠實回報 context-closed
+    attachedCtx.state = 'closed';
+    const bypassClosedRes = await attachedEq.setMode('bypass', videoC);
+    expect(bypassClosedRes.ok).toBe(false);
+    expect(bypassClosedRes.reason).toBe('context-closed');
   });
 
   test('非同步 resume 期間若使用者切回 bypass，晚到的結果不得覆蓋新模式也不接管影片', async () => {

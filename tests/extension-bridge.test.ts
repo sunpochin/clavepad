@@ -1073,9 +1073,25 @@ describe('PR #19 審查問題回歸測試', () => {
       setGlobal('window', fakeWindow);
       setGlobal('location', fakeWindow.location);
       setGlobal('fetch', async () => ({ ok: true, text: async () => '' }));
-      setGlobal('MutationObserver', class { observe() {} disconnect() {} });
+      const observers: Array<{ cb: () => void; disconnected: boolean }> = [];
+      let rafStarts = 0;
+      setGlobal(
+        'MutationObserver',
+        class {
+          private entry: { cb: () => void; disconnected: boolean };
+          constructor(cb: () => void) {
+            this.entry = { cb, disconnected: false };
+            observers.push(this.entry);
+          }
+          observe() {}
+          disconnect() {
+            this.entry.disconnected = true;
+          }
+        },
+      );
       setGlobal('CSSStyleSheet', class { replaceSync() {} });
       setGlobal('requestAnimationFrame', (cb: () => void) => {
+        rafStarts += 1;
         rafCb = cb;
         return 1;
       });
@@ -1213,6 +1229,33 @@ describe('PR #19 審查問題回歸測試', () => {
       expect(audioCtx.gainNodes[0].gain.value).toBe(1);
       expect(audioCtx.gainNodes[1].gain.value).toBe(0);
       expect(audioCtx.gainNodes[2].gain.value).toBe(0);
+
+      // 6) 面板收合（停止 rAF）期間若 EQ 啟用且 <video> 被替換，獨立 eqVideoObserver 須清除過期徽章與增益且不重啟 rAF
+      fakeVideo.isConnected = true;
+      queryVideo = fakeVideo;
+      fakeWindow.location.href = `https://www.youtube.com/watch?v=${vidA}`;
+      emitMap(docListeners, 'yt-navigate-finish');
+      await flush(20);
+      findBtn('鼓 & Bass').click();
+      await flush(15);
+      expect(findEl('cp-badge-toggle').classList.contains('is-eq-active')).toBe(true);
+      expect(audioCtx.gainNodes[1].gain.value).toBe(1);
+
+      findBtn('收合').click();
+      const rafBeforeSwap = rafStarts;
+      const replacementVideo = new FakeElement('video');
+      queryVideo = replacementVideo;
+      const activeObservers = observers.filter((o) => !o.disconnected);
+      expect(activeObservers.length).toBeGreaterThan(0);
+      for (const obs of activeObservers) obs.cb();
+      await flush(10);
+
+      expect(findBtn('原音').attrs['aria-pressed']).toBe('true');
+      expect(findEl('cp-badge-toggle').classList.contains('is-eq-active')).toBe(false);
+      expect(audioCtx.gainNodes[0].gain.value).toBe(1);
+      expect(audioCtx.gainNodes[1].gain.value).toBe(0);
+      expect(audioCtx.gainNodes[2].gain.value).toBe(0);
+      expect(rafStarts).toBe(rafBeforeSwap);
     } finally {
       for (const [name, desc] of savedGlobals.entries()) {
         if (desc === undefined) Reflect.deleteProperty(globalThis, name);
