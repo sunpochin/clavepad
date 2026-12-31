@@ -63,13 +63,39 @@ export function transpileTypeScript(source: string): string {
 }
 
 /**
+ * 依檔名排序串接 src/styles/*.css 為單一 dist/src/style.css。
+ * - 固定使用 Unicode 字典序排序，確保 @layer reset/tokens/base/layout/components/utilities 層級與規則順序在各作業系統一致。
+ * - 不將原始 src/styles/ 目錄輸出至 dist/，維持 HTML 入口與嚴格 CSP 完全不變。
+ */
+export async function concatenateStylesDir(stylesDir: string): Promise<string> {
+  const entries = await readdir(stylesDir, { withFileTypes: true });
+  const cssFiles = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.css'))
+    .map((entry) => entry.name)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+  if (cssFiles.length === 0) {
+    throw new Error(`找不到任何 CSS 分檔：${stylesDir}`);
+  }
+
+  const chunks: string[] = [];
+  for (const name of cssFiles) {
+    const content = await readFile(path.join(stylesDir, name), 'utf8');
+    chunks.push(content.trimEnd());
+  }
+  return `${chunks.join('\n\n')}\n`;
+}
+
+/**
  * 複製並轉譯 src/ 目錄至 dist/src/：
  * - .ts 檔（排除 .d.ts）會轉譯為同名 .js，確保 dist/ 僅含瀏覽器可執行資產
  * - 若同目錄同時存在同名 .ts 與 .js 則立即報錯，避免單一來源衝突
+ * - 若 src/styles/ 存在，會合併輸出為單一 style.css 而不將原始分檔目錄複製到 dist/
  */
 export async function buildSrcDir(
   srcDir: string,
   destDir: string,
+  isRoot = true,
 ): Promise<{ count: number; bytes: number }> {
   await mkdir(destDir, { recursive: true });
   let count = 0;
@@ -80,7 +106,20 @@ export async function buildSrcDir(
   for (const entry of entries) {
     const srcPath = path.join(srcDir, entry.name);
     if (entry.isDirectory()) {
-      const sub = await buildSrcDir(srcPath, path.join(destDir, entry.name));
+      // 僅將頂層 src/styles/ 合併為 dist/src/style.css，避免子目錄同名 styles/ 被誤合併
+      if (isRoot && entry.name === 'styles') {
+        if (fileNames.has('style.css')) {
+          throw new Error(`重複樣式來源：${srcPath} 與 style.css 不可同時存在。`);
+        }
+        const bundledCss = await concatenateStylesDir(srcPath);
+        const destPath = path.join(destDir, 'style.css');
+        await writeFile(destPath, bundledCss, 'utf8');
+        const info = await stat(destPath);
+        count += 1;
+        bytes += info.size;
+        continue;
+      }
+      const sub = await buildSrcDir(srcPath, path.join(destDir, entry.name), false);
       count += sub.count;
       bytes += sub.bytes;
     } else if (entry.isFile()) {

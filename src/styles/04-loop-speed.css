@@ -1,0 +1,787 @@
+/* 檔案用途：A-B 循環精細微調軌道、時間碼輸入、播放速度滑桿、練習自動化面板與多組區間書籤樣式。所在層：樣式層。主要關聯：scripts/build.ts、server.ts、src/ui/loop-ui.ts。 */
+@layer components {
+  /* A-B 循環精細微調軌道與時間碼控制區 */
+  .loop-trim-panel {
+    display: grid;
+    gap: 0.65rem;
+    padding: 0.65rem 0.75rem;
+    background: var(--bg-canvas);
+    border: 1px solid var(--line-hairline);
+    border-radius: var(--radius-md);
+  }
+
+  .loop-trim-track-wrap {
+    padding-inline: 0.65rem;
+  }
+
+  .loop-trim-track {
+    position: relative;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+  }
+
+  .loop-trim-rail {
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    height: 8px;
+    transform: translateY(-50%);
+    border-radius: var(--radius-pill);
+    background: var(--bg-inset);
+    border: 1px solid var(--line-strong);
+    pointer-events: none;
+  }
+
+  .loop-trim-range {
+    position: absolute;
+    top: 50%;
+    height: 10px;
+    transform: translateY(-50%);
+    border-radius: var(--radius-pill);
+    background: rgba(168, 94, 10, 0.28);
+    border: 1px solid var(--accent-conga);
+    pointer-events: none;
+  }
+
+  .loop-trim-range.is-loop-active {
+    background: rgba(200, 67, 38, 0.32);
+    border-color: var(--accent-downbeat);
+  }
+
+  .loop-trim-playhead {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    left: 0%;
+    width: 2px;
+    transform: translateX(-50%);
+    background: var(--ink-primary);
+    border-radius: 2px;
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  .loop-trim-playhead::before {
+    content: "";
+    position: absolute;
+    top: -2px;
+    left: 50%;
+    width: 7px;
+    height: 7px;
+    transform: translateX(-50%) rotate(45deg);
+    background: var(--ink-primary);
+  }
+
+  .loop-flag {
+    position: absolute;
+    top: 50%;
+    left: 0%;
+    z-index: 4;
+    display: grid;
+    place-items: center;
+    min-inline-size: 26px;
+    min-block-size: 26px;
+    padding: 0;
+    transform: translate(-50%, -50%);
+    border-radius: 8px;
+    border: 2px solid var(--bg-surface);
+    box-shadow: 0 2px 6px rgba(30, 24, 20, 0.25);
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    font-weight: 800;
+    line-height: 1;
+    color: #fffdf8;
+    cursor: grab;
+    /* Safari 尚未支援無前綴 user-select，須置於前以防止拖曳旗子時誤選文字 */
+    -webkit-user-select: none;
+    user-select: none;
+    touch-action: none;
+    transition: transform 90ms ease, opacity 120ms ease;
+  }
+
+  .loop-flag-a {
+    background: var(--accent-downbeat);
+  }
+
+  .loop-flag-b {
+    background: var(--accent-clave);
+    left: 100%;
+  }
+
+  .loop-flag.is-unset {
+    opacity: 0.55;
+    border-style: dashed;
+  }
+
+  .loop-flag.is-dragging {
+    cursor: grabbing;
+    z-index: 6;
+    transform: translate(-50%, -50%) scale(1.08);
+  }
+
+  .loop-flag:focus-visible {
+    /* 使用高對比深墨外框，避免與 A 旗紅褐色背景混在一起 */
+    outline: 3px solid var(--ink-primary);
+    outline-offset: 2px;
+    z-index: 7;
+  }
+
+  .loop-trim-rows {
+    display: grid;
+    gap: 0.45rem;
+  }
+
+  .loop-trim-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .loop-trim-label {
+    display: inline-grid;
+    place-items: center;
+    min-inline-size: 1.5rem;
+    min-block-size: 1.5rem;
+    border-radius: 6px;
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    font-weight: 800;
+    color: #fffdf8;
+  }
+
+  .loop-trim-label-a {
+    background: var(--accent-downbeat);
+  }
+
+  .loop-trim-label-b {
+    background: var(--accent-clave);
+  }
+
+  .loop-timecode-input {
+    width: 5.5rem;
+    padding: 0.28rem 0.42rem;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    background: var(--bg-surface);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.82rem;
+    text-align: center;
+  }
+
+  .loop-nudge-group {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+  }
+
+  .loop-nudge-btn,
+  .loop-trim-btn {
+    padding: 0.24rem 0.48rem;
+    min-block-size: 30px;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    background: var(--bg-surface);
+    color: var(--ink-primary);
+    font-size: 0.76rem;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+
+  .loop-nudge-btn {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .loop-trim-btn {
+    background: var(--bg-subtle);
+    border-color: var(--line-hairline);
+  }
+
+  .loop-nudge-btn:hover,
+  .loop-trim-btn:hover {
+    background: var(--bg-inset);
+    border-color: var(--ink-secondary);
+  }
+
+  @media (pointer: coarse) {
+    .loop-trim-track {
+      height: 52px;
+    }
+
+    .loop-trim-track-wrap {
+      padding-inline: 1.375rem;
+    }
+
+    .loop-flag {
+      min-inline-size: 44px;
+      min-block-size: 44px;
+      font-size: 0.85rem;
+    }
+
+    .loop-nudge-btn,
+    .loop-trim-btn {
+      min-inline-size: 44px;
+      min-block-size: 44px;
+      padding-inline: 0.55rem;
+    }
+
+    .loop-timecode-input {
+      min-block-size: 44px;
+      width: 6rem;
+    }
+  }
+
+  .speed-bar {
+    display: grid;
+    gap: 0.45rem;
+    min-inline-size: 0;
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--line-hairline);
+  }
+
+  .speed-slider-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem var(--space-3);
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  .speed-control-main {
+    display: flex;
+    /* 320px 窄螢幕扣除 .shell 與 .card 邊距後僅約 262px，必須允許滑桿與按鈕換行避免水平溢位裁切 */
+    flex-wrap: wrap;
+    flex: 1 1 260px;
+    align-items: center;
+    gap: 0.45rem;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  .speed-label {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--ink-muted);
+    white-space: nowrap;
+  }
+
+  .speed-value-out {
+    min-inline-size: 3.1rem;
+    text-align: center;
+    font-weight: 700;
+    color: var(--ink-primary);
+    white-space: nowrap;
+  }
+
+  .speed-step-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (pointer: coarse) {
+    .speed-step-btn, .speed-btn {
+      min-block-size: 40px;
+      padding-inline: 0.65rem;
+    }
+  }
+
+  /* 細緻速度滑桿：保留原生 range input 操作與無障礙語意，分離 WebKit/Firefox 偽元素規則 */
+  #speed-slider {
+    --slider-track-size: 0.48rem;
+    --slider-thumb-size: 1.25rem;
+    --slider-track-radius: 999px;
+    --slider-thumb-radius: 50%;
+    /* #8c7d6d 相對 #fffdf8 對比約 3.9:1，滿足 >= 3:1 無障礙軌道對比 */
+    --slider-track-color: #8c7d6d;
+    --slider-fill-color: var(--accent-clave);
+    --slider-thumb-color: var(--ink-primary);
+    --slider-direction: to right;
+
+    /* 由 attr() 讀取 min/max 並搭配 JS 同步 --attr-min/--attr-max/--control-value 支援尚未實作的瀏覽器 */
+    --attr-min: attr(min type(<number>), 0.25);
+    --attr-max: attr(max type(<number>), 2);
+    --control-value: attr(value type(<number>), 1);
+    --slider-progress: calc(
+      progress(var(--control-value), var(--attr-min), var(--attr-max)) * 100%
+    );
+
+    appearance: none;
+    -webkit-appearance: none;
+    flex: 1 1 120px;
+    min-inline-size: min(96px, 100%);
+    max-inline-size: 100%;
+    block-size: 2.5rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  #speed-slider:dir(rtl) {
+    --slider-direction: to left;
+  }
+
+  @supports not (opacity: progress(1, 0, 100)) {
+    #speed-slider {
+      --slider-progress: calc(
+        (var(--control-value) - var(--attr-min)) /
+        (var(--attr-max) - var(--attr-min)) * 100%
+      );
+    }
+  }
+
+  /* WebKit/Blink 軌道與滑塊（勿與 Firefox 偽元素逗號合併，否則整條規則會失效） */
+  #speed-slider::-webkit-slider-runnable-track {
+    block-size: var(--slider-track-size);
+    border: 0;
+    border-radius: var(--slider-track-radius);
+    background: linear-gradient(
+      var(--slider-direction),
+      var(--slider-fill-color) var(--slider-progress),
+      var(--slider-track-color) var(--slider-progress)
+    );
+  }
+
+  #speed-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    inline-size: var(--slider-thumb-size);
+    block-size: var(--slider-thumb-size);
+    margin-block-start: calc(
+      (var(--slider-track-size) - var(--slider-thumb-size)) / 2
+    );
+    border: 2px solid var(--bg-surface);
+    border-radius: var(--slider-thumb-radius);
+    background: var(--slider-thumb-color);
+    box-shadow: 0 1px 3px rgba(30, 24, 20, 0.28);
+  }
+
+  /* Firefox 軌道、填滿進度與滑塊（Firefox 會自動垂直置中滑塊） */
+  #speed-slider::-moz-range-track {
+    block-size: var(--slider-track-size);
+    border: 0;
+    border-radius: var(--slider-track-radius);
+    background: var(--slider-track-color);
+  }
+
+  #speed-slider::-moz-range-progress {
+    block-size: var(--slider-track-size);
+    border-radius: var(--slider-track-radius);
+    background: var(--slider-fill-color);
+  }
+
+  #speed-slider::-moz-range-thumb {
+    inline-size: var(--slider-thumb-size);
+    block-size: var(--slider-thumb-size);
+    border: 2px solid var(--bg-surface);
+    border-radius: var(--slider-thumb-radius);
+    background: var(--slider-thumb-color);
+    box-shadow: 0 1px 3px rgba(30, 24, 20, 0.28);
+  }
+
+  #speed-slider:focus-visible {
+    outline: 3px solid var(--accent-clave);
+    outline-offset: 4px;
+    border-radius: 6px;
+  }
+
+  .speed-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem var(--space-3);
+  }
+
+  .speed-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .speed-btn {
+    padding: 0.25rem 0.6rem;
+    border: 1px solid var(--line-hairline);
+    border-radius: var(--radius-pill);
+    background: var(--bg-canvas);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .speed-btn[aria-pressed="true"] {
+    background: var(--ink-primary);
+    border-color: var(--ink-primary);
+    color: #fffdf8;
+  }
+
+  .speed-btn.is-snapped {
+    border-style: dashed;
+    border-color: var(--accent-conga);
+  }
+
+  .hint-inline {
+    font-size: 0.78rem;
+    color: var(--ink-muted);
+  }
+
+  /* 練習自動化即時徽章與可收合面板 */
+  .badge-practice {
+    background: var(--accent-clave-soft);
+    color: var(--accent-clave);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .badge-practice.is-resting {
+    background: var(--accent-conga-soft);
+    color: var(--accent-conga);
+  }
+
+  .practice-auto-panel {
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--line-hairline);
+  }
+
+  .practice-auto-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    cursor: pointer;
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: var(--ink-primary);
+    list-style: none;
+  }
+
+  .practice-auto-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .practice-auto-summary-title::before {
+    content: "▸ ";
+    color: var(--accent-clave);
+  }
+
+  details[open] > .practice-auto-summary .practice-auto-summary-title::before {
+    content: "▾ ";
+  }
+
+  .practice-auto-body {
+    display: grid;
+    gap: 0.65rem;
+    margin-top: var(--space-2);
+    padding: var(--space-3);
+    background: var(--bg-canvas);
+    border: 1px solid var(--line-hairline);
+    border-radius: var(--radius-md);
+  }
+
+  .practice-auto-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem 0.85rem;
+    font-size: 0.82rem;
+    color: var(--ink-secondary);
+  }
+
+  .practice-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--ink-secondary);
+  }
+
+  .practice-field select,
+  .practice-field input[type="number"] {
+    padding: 0.3rem 0.5rem;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    font-size: 0.8rem;
+    color: var(--ink-primary);
+  }
+
+  .practice-field input[type="number"] {
+    width: 4.1rem;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 多組獨立循環區間書籤 */
+  .loop-sections-panel {
+    min-inline-size: 0;
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--line-hairline);
+  }
+
+  .loop-sections-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    cursor: pointer;
+    font-size: 0.88rem;
+    font-weight: 800;
+    color: var(--ink-primary);
+    list-style: none;
+    padding-block: 0.2rem;
+  }
+
+  .loop-sections-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .loop-sections-summary-title {
+    min-inline-size: 0;
+  }
+
+  .loop-sections-summary-title::before {
+    content: "▸ ";
+    color: var(--accent-clave);
+  }
+
+  details[open] > .loop-sections-summary .loop-sections-summary-title::before {
+    content: "▾ ";
+  }
+
+  .loop-sections-body {
+    display: grid;
+    gap: var(--space-3);
+    min-inline-size: 0;
+    margin-top: var(--space-2);
+    padding: var(--space-3);
+    background: var(--bg-canvas);
+    border: 1px solid var(--line-hairline);
+    border-radius: var(--radius-md);
+  }
+
+  .loop-section-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    min-inline-size: 0;
+  }
+
+  .loop-section-form input[type="text"] {
+    flex: 1 1 200px;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    padding: 0.42rem 0.65rem;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    font-size: 0.85rem;
+  }
+
+  .loop-section-form select {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    padding: 0.42rem 0.6rem;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    font-size: 0.84rem;
+  }
+
+  .loop-sections-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-inline-size: 0;
+  }
+
+  .loop-sections-io {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .loop-sections-list {
+    display: grid;
+    gap: 0.5rem;
+    min-inline-size: 0;
+    max-block-size: 320px;
+    overflow-y: auto;
+  }
+
+  .loop-section-row {
+    display: grid;
+    gap: 0.45rem;
+    min-inline-size: 0;
+    padding: 0.58rem 0.72rem;
+    background: var(--bg-surface);
+    border: 1px solid var(--line-hairline);
+    border-radius: var(--radius-sm);
+    transition: border-color 140ms ease, background-color 140ms ease;
+  }
+
+  .loop-section-row.is-active {
+    border-color: var(--accent-downbeat);
+    background: #fff8f4;
+    box-shadow: 0 0 0 1px rgba(200, 67, 38, 0.24);
+  }
+
+  .loop-section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.42rem;
+    min-inline-size: 0;
+  }
+
+  .section-slot-badge {
+    display: inline-grid;
+    place-items: center;
+    min-inline-size: 1.55rem;
+    block-size: 1.55rem;
+    padding-inline: 0.3rem;
+    border-radius: 6px;
+    border: 1px solid var(--line-strong);
+    background: var(--bg-subtle);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.76rem;
+    font-weight: 800;
+    color: var(--ink-primary);
+    flex-shrink: 0;
+  }
+
+  .loop-section-row.is-active .section-slot-badge {
+    background: var(--accent-downbeat);
+    border-color: var(--accent-downbeat);
+    color: #fffdf8;
+  }
+
+  .section-slot-badge.is-overflow {
+    color: var(--ink-muted);
+    background: var(--bg-canvas);
+  }
+
+  .loop-section-name {
+    min-inline-size: 0;
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: var(--ink-primary);
+    overflow-wrap: anywhere;
+  }
+
+  .loop-section-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    min-inline-size: 0;
+  }
+
+  .section-speed-pill,
+  .section-clave-pill {
+    font-size: 0.73rem;
+    font-weight: 700;
+    padding: 0.1rem 0.48rem;
+    border-radius: var(--radius-pill);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .section-speed-pill {
+    background: var(--bg-subtle);
+    color: var(--ink-secondary);
+  }
+
+  .section-clave-32 {
+    background: var(--accent-clave-soft);
+    color: var(--accent-clave);
+  }
+
+  .section-clave-23 {
+    background: var(--accent-conga-soft);
+    color: var(--accent-conga);
+  }
+
+  .section-clave-none {
+    background: var(--bg-inset);
+    color: var(--ink-muted);
+  }
+
+  .loop-section-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+  }
+
+  .loop-section-rename-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    flex: 1 1 180px;
+    min-inline-size: 0;
+  }
+
+  .loop-section-rename-input {
+    flex: 1 1 140px;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    padding: 0.3rem 0.55rem;
+    border: 1px solid var(--accent-clave);
+    border-radius: 6px;
+    background: var(--bg-surface);
+    font-size: 0.85rem;
+  }
+
+  .loop-section-actions .mini-btn-primary {
+    background: var(--ink-primary);
+    border-color: var(--ink-primary);
+    color: #fffdf8;
+  }
+
+  .loop-section-actions .mini-btn-primary:hover:not(:disabled) {
+    background: #352b24;
+    border-color: #352b24;
+  }
+
+  .loop-section-actions .mini-btn:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+  }
+
+  @media (pointer: coarse) {
+    .loop-section-form input[type="text"],
+    .loop-section-form select,
+    .loop-section-rename-input,
+    .loop-section-actions .mini-btn {
+      min-block-size: 44px;
+    }
+
+    .loop-section-actions .mini-btn {
+      min-inline-size: 44px;
+      padding-inline: 0.65rem;
+    }
+  }
+}

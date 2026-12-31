@@ -1052,11 +1052,14 @@ describe('PracticeSessionFSM 確定性轉移契約', () => {
     assertSessionInvariants(disabled.state);
   });
 
-  test('PR #35 回歸：src/app.js 不得殘留已刪除的 clearPostRestSeekGuard 呼叫，且匯入合併須透過 store 同步 FSM', async () => {
-    const appSource = await Bun.file(new URL('../src/app.js', import.meta.url)).text();
+  test('PR #35 回歸：src/app.ts 與 src/ui/* 不得殘留已刪除的 clearPostRestSeekGuard 呼叫，且匯入合併須透過 store 同步 FSM', async () => {
+    const appSource = await Bun.file(new URL('../src/app.ts', import.meta.url)).text();
+    const dialogsSource = await Bun.file(new URL('../src/ui/dialogs-ui.ts', import.meta.url)).text();
+    const playerSource = await Bun.file(new URL('../src/ui/player-controller.ts', import.meta.url)).text();
     expect(appSource).not.toContain('clearPostRestSeekGuard');
-    expect(appSource).toContain("store.mutateDoc(() => merged");
-    expect(appSource).toContain("clearSeekGuard: true");
+    expect(playerSource).not.toContain('clearPostRestSeekGuard');
+    expect(dialogsSource).toContain('store.mutateDoc(() => merged');
+    expect(dialogsSource).toContain('clearSeekGuard: true');
     expect(appSource).toContain("store.subscribe('doc'");
     expect(appSource).toContain('if (meta.loopChanged)');
   });
