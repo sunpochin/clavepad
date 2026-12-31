@@ -983,7 +983,7 @@ describe('PR #19 審查問題回歸測試', () => {
     let deferNextKey: string | null = null;
     let deferredGet: { key: string; resolve: (val: Record<string, any>) => void } | null = null;
 
-    let rafCb: (() => void) | null = null;
+    const rafState: { cb: (() => void) | null } = { cb: null };
     const fakeDocEl = new FakeElement('html');
     const fakeDocument = {
       title: 'Track A - YouTube',
@@ -1096,11 +1096,11 @@ describe('PR #19 審查問題回歸測試', () => {
       setGlobal('CSSStyleSheet', class { replaceSync() {} });
       setGlobal('requestAnimationFrame', (cb: () => void) => {
         rafStarts += 1;
-        rafCb = cb;
+        rafState.cb = cb;
         return 1;
       });
       setGlobal('cancelAnimationFrame', () => {
-        rafCb = null;
+        rafState.cb = null;
       });
       setGlobal('chrome', {
         runtime: {
@@ -1224,8 +1224,8 @@ describe('PR #19 審查問題回歸測試', () => {
 
       fakeVideo.isConnected = false;
       queryVideo = null;
-      expect(rafCb).not.toBeNull();
-      rafCb?.();
+      expect(rafState.cb).not.toBeNull();
+      rafState.cb?.();
       await flush(10);
       expect(findBtn('原音').attrs['aria-pressed']).toBe('true');
       expect(findEl('cp-eq-readout').classList.contains('is-active')).toBe(false);
