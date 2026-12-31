@@ -163,7 +163,8 @@ describe('extension/audio-eq 常數與純函式', () => {
     expect(EQ_MODES).toEqual(['bypass', 'lowpass', 'highpass']);
     expect(LOWPASS_CUTOFF_HZ).toBe(260);
     expect(HIGHPASS_CUTOFF_HZ).toBe(1800);
-    expect(FILTER_Q).toBeCloseTo(Math.SQRT1_2, 10);
+    expect(FILTER_Q).toBeCloseTo(20 * Math.log10(Math.SQRT1_2), 10);
+    expect(FILTER_Q).toBeCloseTo(-3.0103, 4);
     expect(CROSSFADE_SEC).toBeCloseTo(0.02, 10);
 
     expect(EQ_PRESETS.lowpass.badgeSuffix).toBe('低頻EQ');
@@ -214,11 +215,11 @@ describe('createYouTubeAudioEq Web Audio 控制器', () => {
     expect(hpNodes).toHaveLength(2);
     for (const node of lpNodes) {
       expect(node.frequency.value).toBe(260);
-      expect(node.Q.value).toBeCloseTo(Math.SQRT1_2, 10);
+      expect(node.Q.value).toBeCloseTo(20 * Math.log10(Math.SQRT1_2), 10);
     }
     for (const node of hpNodes) {
       expect(node.frequency.value).toBe(1800);
-      expect(node.Q.value).toBeCloseTo(Math.SQRT1_2, 10);
+      expect(node.Q.value).toBeCloseTo(20 * Math.log10(Math.SQRT1_2), 10);
     }
 
     // gainNodes 建立順序：[dryGain, lpGain, hpGain]
@@ -248,7 +249,7 @@ describe('createYouTubeAudioEq Web Audio 控制器', () => {
     expect(hpGain.gain.value).toBe(0);
   });
 
-  test('AudioContext 為 suspended 時自動 resume，失敗或仍暫停時誠實退回 bypass', async () => {
+  test('AudioContext 為 suspended 時自動 resume，失敗時不得接管新影片；已接管影片則退回 bypass', async () => {
     const okHarness = makeMockHarness({ initialState: 'suspended' });
     const okEq = createYouTubeAudioEq({ getAudioContextCtor: okHarness.getAudioContextCtor });
     const videoA = { id: 'a' };
@@ -257,6 +258,7 @@ describe('createYouTubeAudioEq Web Audio 控制器', () => {
     expect(okRes).toEqual({ ok: true, mode: 'lowpass', attached: true });
     expect(okHarness.createdContexts[0].resumeCalls).toBe(1);
 
+    // 首次啟用即 resume 失敗：不得呼叫 createMediaElementSource，避免把原生聲音永久靜音
     const failHarness = makeMockHarness({
       initialState: 'suspended',
       resumeImpl: async () => {
@@ -271,13 +273,33 @@ describe('createYouTubeAudioEq Web Audio 控制器', () => {
     expect(failRes.mode).toBe('bypass');
     expect(failRes.reason).toBe('context-suspended');
     expect(failEq.getMode()).toBe('bypass');
-    const [dryGain, lpGain, hpGain] = failHarness.createdContexts[0].gainNodes;
+    expect(failEq.isAttached(videoB)).toBe(false);
+    expect(failHarness.createdContexts[0].sourceCalls).toHaveLength(0);
+
+    // 已接管的影片若後續 context 變為 interrupted / suspended 且 resume 失敗，須將增益退回 dry bypass
+    let allowResume = true;
+    const attachedHarness = makeMockHarness({
+      initialState: 'running',
+      resumeImpl: async (ctx) => {
+        if (allowResume) ctx.state = 'running';
+      },
+    });
+    const attachedEq = createYouTubeAudioEq({ getAudioContextCtor: attachedHarness.getAudioContextCtor });
+    const videoC = { id: 'c' };
+    await attachedEq.setMode('lowpass', videoC);
+    const attachedCtx = attachedHarness.createdContexts[0];
+    allowResume = false;
+    attachedCtx.state = 'interrupted';
+    const failAttachedRes = await attachedEq.setMode('highpass', videoC);
+    expect(failAttachedRes.ok).toBe(false);
+    expect(failAttachedRes.reason).toBe('context-suspended');
+    const [dryGain, lpGain, hpGain] = attachedCtx.gainNodes;
     expect(dryGain.gain.value).toBe(1);
     expect(lpGain.gain.value).toBe(0);
     expect(hpGain.gain.value).toBe(0);
   });
 
-  test('非同步 resume 期間若使用者切回 bypass，晚到的結果不得覆蓋新模式', async () => {
+  test('非同步 resume 期間若使用者切回 bypass，晚到的結果不得覆蓋新模式也不接管影片', async () => {
     let resolveResume: (() => void) | null = null;
     const harness = makeMockHarness({
       initialState: 'suspended',
@@ -302,14 +324,11 @@ describe('createYouTubeAudioEq Web Audio 控制器', () => {
     const settled = await pendingLowpass;
     expect(settled.stale).toBe(true);
     expect(eq.getMode()).toBe('bypass');
-
-    const [dryGain, lpGain, hpGain] = harness.createdContexts[0].gainNodes;
-    expect(dryGain.gain.value).toBe(1);
-    expect(lpGain.gain.value).toBe(0);
-    expect(hpGain.gain.value).toBe(0);
+    expect(eq.isAttached(video)).toBe(false);
+    expect(harness.createdContexts[0].sourceCalls).toHaveLength(0);
   });
 
-  test('缺少播放器、不支援 Web Audio 或 createMediaElementSource 拋錯時安全退回', async () => {
+  test('缺少播放器、不支援 Web Audio、closed、DRM/跨來源與拋錯時安全退回，且不誤擋同源 blob', async () => {
     const eqNoVideo = createYouTubeAudioEq({
       getAudioContextCtor: makeMockHarness().getAudioContextCtor,
     });
@@ -322,6 +341,52 @@ describe('createYouTubeAudioEq Web Audio 控制器', () => {
     expect(unsupRes.ok).toBe(false);
     expect(unsupRes.reason).toBe('unsupported');
 
+    const closedHarness = makeMockHarness({ initialState: 'closed' });
+    const eqClosed = createYouTubeAudioEq({ getAudioContextCtor: closedHarness.getAudioContextCtor });
+    const closedRes = await eqClosed.setMode('lowpass', { id: 'closed' });
+    expect(closedRes.ok).toBe(false);
+    expect(closedRes.reason).toBe('context-closed');
+    expect(closedHarness.createdContexts[0].sourceCalls).toHaveLength(0);
+
+    // mediaKeys（Widevine/EME）須於呼叫 createMediaElementSource 前攔截
+    const emeHarness = makeMockHarness();
+    const eqEme = createYouTubeAudioEq({ getAudioContextCtor: emeHarness.getAudioContextCtor });
+    const emeRes = await eqEme.setMode('lowpass', { id: 'eme', mediaKeys: {} });
+    expect(emeRes.ok).toBe(false);
+    expect(emeRes.reason).toBe('media-source-unavailable');
+    expect(emeHarness.createdContexts).toHaveLength(0);
+
+    // 跨來源且未設 crossOrigin 須攔截；同源 blob:https://www.youtube.com/... 須允許
+    const prevLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
+    Object.defineProperty(globalThis, 'location', {
+      value: { origin: 'https://www.youtube.com', href: 'https://www.youtube.com/watch?v=abc12345678' },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const corsHarness = makeMockHarness();
+      const eqCors = createYouTubeAudioEq({ getAudioContextCtor: corsHarness.getAudioContextCtor });
+      const crossRes = await eqCors.setMode('lowpass', {
+        id: 'cross',
+        currentSrc: 'https://cdn.example.com/audio.mp4',
+        crossOrigin: null,
+      });
+      expect(crossRes.ok).toBe(false);
+      expect(crossRes.reason).toBe('media-source-unavailable');
+      expect(corsHarness.createdContexts).toHaveLength(0);
+
+      const blobRes = await eqCors.setMode('lowpass', {
+        id: 'blob',
+        currentSrc: 'blob:https://www.youtube.com/11111111-2222-3333-4444-555555555555',
+        crossOrigin: null,
+      });
+      expect(blobRes.ok).toBe(true);
+      expect(blobRes.mode).toBe('lowpass');
+    } finally {
+      if (prevLocation === undefined) Reflect.deleteProperty(globalThis, 'location');
+      else Object.defineProperty(globalThis, 'location', prevLocation);
+    }
+
     const drmHarness = makeMockHarness({ throwOnCreateSource: true });
     const eqDrm = createYouTubeAudioEq({ getAudioContextCtor: drmHarness.getAudioContextCtor });
     const drmRes = await eqDrm.setMode('lowpass', { id: 'drm' });
@@ -331,7 +396,45 @@ describe('createYouTubeAudioEq Web Audio 控制器', () => {
     expect(eqDrm.getMode()).toBe('bypass');
   });
 
-  test('bypassVideo 與 resetToBypass 切回原音但不關閉 AudioContext，resumeIfAttached 僅喚醒已綁定影片', async () => {
+  test('中段交叉淡化重新排程時以當下增益值錨定，且切換至第二支影片會將前一支退回 bypass', async () => {
+    const harness = makeMockHarness();
+    const eq = createYouTubeAudioEq({ getAudioContextCtor: harness.getAudioContextCtor });
+    const video1 = { id: 'v1' };
+    const video2 = { id: 'v2' };
+
+    await eq.setMode('lowpass', video1);
+    const ctx = harness.createdContexts[0];
+    const [dry1, lp1, hp1] = ctx.gainNodes;
+
+    // 模擬淡化進行中（currentTime = 1.26、數值停在中間值 0.4）突然改切 highpass
+    ctx.currentTime = 1.26;
+    lp1.gain.value = 0.4;
+    dry1.gain.events = [];
+    lp1.gain.events = [];
+    hp1.gain.events = [];
+
+    await eq.setMode('highpass', video1);
+    expect(lp1.gain.events).toEqual([
+      { type: 'cancel', time: 1.26 },
+      { type: 'set', value: 0.4, time: 1.26 },
+      { type: 'ramp', value: 0, time: 1.26 + CROSSFADE_SEC },
+    ]);
+    expect(hp1.gain.events).toContainEqual({
+      type: 'ramp',
+      value: 1,
+      time: 1.26 + CROSSFADE_SEC,
+    });
+
+    // 切換至另一支 <video> 時，前一支影片的節點鏈必須退回 dry bypass
+    await eq.setMode('lowpass', video2);
+    expect(dry1.gain.value).toBe(1);
+    expect(lp1.gain.value).toBe(0);
+    expect(hp1.gain.value).toBe(0);
+    const [, lp2] = ctx.gainNodes.slice(3);
+    expect(lp2.gain.value).toBe(1);
+  });
+
+  test('bypassVideo 與 resetToBypass 切回原音但不關閉 AudioContext，resumeIfAttached 僅喚醒已綁定影片（含 interrupted）', async () => {
     const harness = makeMockHarness();
     const eq = createYouTubeAudioEq({ getAudioContextCtor: harness.getAudioContextCtor });
     const attachedVideo = { id: 'attached' };
@@ -349,12 +452,15 @@ describe('createYouTubeAudioEq Web Audio 控制器', () => {
     expect(hpGain.gain.value).toBe(0);
     expect(ctx.closeCalls).toBe(0);
 
-    // 暫停後再次播放時僅對已綁定影片呼叫 resume()
+    // 暫停或 interrupted 後再次播放時僅對已綁定影片呼叫 resume()
     ctx.state = 'suspended';
     eq.resumeIfAttached(detachedVideo);
     expect(ctx.resumeCalls).toBe(0);
     eq.resumeIfAttached(attachedVideo);
     expect(ctx.resumeCalls).toBe(1);
+    ctx.state = 'interrupted';
+    eq.resumeIfAttached(attachedVideo);
+    expect(ctx.resumeCalls).toBe(2);
 
     // bypassVideo 遇到未綁定元素時不應建立新的 AudioContext
     eq.bypassVideo(detachedVideo);

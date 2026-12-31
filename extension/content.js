@@ -305,6 +305,7 @@
         videoObserverTimer = null;
       }
       if (videoEl) {
+        const hadEq = eqMode !== 'bypass';
         audioEqCtrl.bypassVideo(videoEl);
         eqMode = 'bypass';
         videoEl.removeEventListener('play', onVideoPlay);
@@ -313,6 +314,10 @@
         videoEl.removeEventListener('seeked', onVideoSeeked);
         videoEl.removeEventListener('ratechange', onVideoRateChange);
         videoEl = null;
+        // 若同一支影片期間 <video> 被抽換重建，立即同步按鈕、讀數與收合徽章避免顯示假 EQ 狀態
+        if (hadEq && currentDoc && ui) {
+          renderControls();
+        }
       }
     }
 
@@ -325,6 +330,10 @@
       videoEl.addEventListener('ended', onVideoPauseOrEnd);
       videoEl.addEventListener('seeked', onVideoSeeked);
       videoEl.addEventListener('ratechange', onVideoRateChange);
+      // 切歌後若 YouTube 重用已綁定元素且已提前自動播放，play 事件不會重發，須主動喚醒 AudioContext
+      if (!videoEl.paused && !videoEl.ended) {
+        audioEqCtrl.resumeIfAttached(videoEl);
+      }
       renderFrame(getVideoTimeMs());
       startRafIfNeeded();
     }
@@ -735,14 +744,17 @@
       if (!currentDoc || !currentVid) return;
       const startGen = routeGeneration;
       const startVid = currentVid;
-      const res = await audioEqCtrl.setMode(nextMode, videoEl);
-      // 非同步 resume() 期間若已切歌或卸載，立即切回原音避免污染新影片狀態
-      if (routeGeneration !== startGen || currentVid !== startVid || !currentDoc) {
-        audioEqCtrl.resetToBypass();
-        eqMode = 'bypass';
+      const targetVideo = videoEl;
+      const res = await audioEqCtrl.setMode(nextMode, targetVideo);
+      // 必須先判斷 stale：切歌或卸載時已先呼叫 resetToBypass() 遞增 requestSeq，
+      // 若先跑世代檢查會把舊影片晚到的 resume() 誤判成需要再次 resetToBypass()，反而洗掉新影片剛開啟的 EQ
+      if (res.stale) return;
+      if (routeGeneration !== startGen || currentVid !== startVid || !currentDoc || targetVideo !== videoEl) {
+        audioEqCtrl.bypassVideo(targetVideo);
+        eqMode = audioEqCtrl.getMode();
+        if (currentDoc && ui) renderControls();
         return;
       }
-      if (res.stale) return;
       eqMode = res.mode;
       renderControls();
       if (!res.ok) {
@@ -1281,7 +1293,14 @@
 
       mountUi();
       if (ui) {
-        // 同步清掉上一支影片的殘留筆記與分享輸入／輸出欄，避免切歌途中誤複製舊連結
+        // 同步清掉上一支影片的殘留筆記、EQ 顯示與分享輸入／輸出欄，避免切歌途中誤複製舊連結或顯示假 EQ
+        for (const btn of ui.eqButtons) {
+          btn.setAttribute('aria-pressed', String(btn.dataset.eq === 'bypass'));
+        }
+        ui.eqReadout.textContent = EQ_PRESETS.bypass.readout;
+        ui.eqReadout.classList.remove('is-active');
+        ui.badgeLabel.textContent = 'ClavePad';
+        ui.badgeBtn.classList.remove('is-eq-active');
         ui.noteBanner.hidden = true;
         ui.notesList.textContent = '';
         ui.notesList.hidden = true;
@@ -1308,10 +1327,12 @@
       renderFrame(getVideoTimeMs());
     }
 
-    // 鍵盤快捷鍵：只在面板展開、未聚焦輸入框時攔截 T / 4 / P，收合時完全還給 YouTube 原生操作
+    // 鍵盤快捷鍵：只在面板展開、未聚焦輸入框時攔截 T / 4 / P / E，收合時完全還給 YouTube 原生操作
     const onGlobalKeyDown = (ev) => {
       if (!currentVid || !currentDoc || !ui || prefs.collapsed) return;
-      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (typeof ev.key !== 'string') return;
+      // 忽略 Shift+按鍵（避免搶走 YouTube 的 Shift+P 等組合鍵）與輸入法組字中按鍵；Caps Lock 不影響 shiftKey
+      if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey || ev.isComposing || ev.keyCode === 229) return;
       if (isEditableEvent(ev)) return;
 
       const key = ev.key.toLowerCase();
@@ -1335,6 +1356,7 @@
     };
 
     const onGlobalKeyUp = (ev) => {
+      if (typeof ev.key !== 'string') return;
       if (ev.key.toLowerCase() === 'p') endPeek();
     };
 
@@ -1347,6 +1369,7 @@
         endPeek();
         stopRaf();
       } else if (videoEl && !videoEl.paused && !videoEl.ended) {
+        audioEqCtrl.resumeIfAttached(videoEl);
         startRafIfNeeded();
       }
     });

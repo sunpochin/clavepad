@@ -41,7 +41,8 @@
 - **Audio EQ Microscope (`extension/audio-eq.js`)**:
   - Zero extra permissions (`permissions: ["storage"]` unchanged). Uses native Web Audio `AudioContext.createMediaElementSource(video)` directly on same-origin `video.html5-main-video` — something a cross-origin YouTube IFrame embed cannot do.
   - Lazy attachment & `WeakMap` cache: never attaches on page load (prevents autoplay muting), never calls `audioCtx.close()` on SPA navigation or unmount (closing would permanently silence YouTube's reused `<video>` element); instead smoothly ramps back to dry Bypass.
-  - 3-branch parallel mixer with 4th-order (`24 dB/oct` LR4, two cascaded `Q = Math.SQRT1_2` stages) Low-Pass (`260 Hz`) / High-Pass (`1800 Hz`) `BiquadFilterNode` chains and `20 ms` linear crossfades to eliminate clicks/pops.
+  - 3-branch parallel mixer with 4th-order (`24 dB/oct` LR4, two cascaded Butterworth stages with `Q = 20 * Math.log10(Math.SQRT1_2) ≈ -3.0103 dB` because Web Audio `lowpass`/`highpass` `Q` is expressed in dB) Low-Pass (`260 Hz`) / High-Pass (`1800 Hz`) `BiquadFilterNode` chains and `20 ms` linear crossfades to eliminate clicks/pops.
+  - Verifies/resumes `AudioContext` (handling `suspended`/`interrupted`/`closed`) and checks `mediaKeys` / un-CORS'd cross-origin `currentSrc` **before** calling `createMediaElementSource(video)`, so failed unlocks, mid-resume cancellations, or DRM-protected videos never get permanently muted.
   - EQ mode is intentionally session-only (not persisted across reloads) so non-Salsa videos never start muffled. DRM/EME-protected streams or conflicting audio extensions gracefully fall back to Bypass with an honest status message.
   - Platform limit: desktop browsers only (Chrome / Edge / Brave / Firefox); mobile iOS Safari, LINE in-app browser, and the YouTube App cannot run this MV3 extension.
 - **Shadow DOM & XSS Isolation**:

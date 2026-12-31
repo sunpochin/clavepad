@@ -2,8 +2,9 @@
 
 export const LOWPASS_CUTOFF_HZ = 260;
 export const HIGHPASS_CUTOFF_HZ = 1800;
-// 單階 Butterworth Q=0.7071 串聯兩階可得 4 階 24 dB/oct Linkwitz-Riley (LR4)，通帶平坦且不產生刺耳共振峰
-export const FILTER_Q = Math.SQRT1_2;
+// Web Audio API 的 lowpass / highpass BiquadFilterNode.Q 單位為 dB（Q_linear = 10^(Q_dB / 20)），
+// 單階 Butterworth Q_linear = 1/√2 須換算為 20 * log10(1/√2) ≈ -3.0103 dB，串聯兩階才會是平坦無共振峰的 24 dB/oct LR4
+export const FILTER_Q = 20 * Math.log10(Math.SQRT1_2);
 // 20ms 線性交叉淡化可消除瞬間切斷波形產生的爆音（click/pop）
 export const CROSSFADE_SEC = 0.02;
 
@@ -157,15 +158,37 @@ export function createYouTubeAudioEq(options = {}) {
     return chain;
   }
 
-  function bypassVideo(videoEl) {
-    requestSeq += 1;
-    currentMode = 'bypass';
+  function hasCrossOriginRestriction(videoEl) {
+    if (!videoEl || typeof videoEl.currentSrc !== 'string' || !videoEl.currentSrc) return false;
+    if (videoEl.crossOrigin) return false;
+    const pageOrigin = globalThis.location?.origin;
+    if (!pageOrigin || pageOrigin === 'null') return false;
+    try {
+      const parsed = new URL(videoEl.currentSrc, pageOrigin);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:' && parsed.protocol !== 'blob:') {
+        return false;
+      }
+      return parsed.origin !== pageOrigin;
+    } catch {
+      return false;
+    }
+  }
+
+  function bypassChainIfAttached(videoEl) {
     if (videoEl && chains.has(videoEl)) {
       applyGains(chains.get(videoEl), 'bypass');
     }
-    if (activeVideo && activeVideo !== videoEl && chains.has(activeVideo)) {
-      applyGains(chains.get(activeVideo), 'bypass');
+  }
+
+  function bypassVideo(videoEl) {
+    requestSeq += 1;
+    currentMode = 'bypass';
+    bypassChainIfAttached(videoEl);
+    if (activeVideo && activeVideo !== videoEl) {
+      bypassChainIfAttached(activeVideo);
     }
+    // 釋放強參照以便離樹的 <video> 元素可被垃圾回收，WeakMap 仍會快取仍在頁面上的元素
+    activeVideo = null;
   }
 
   return {
@@ -182,12 +205,11 @@ export function createYouTubeAudioEq(options = {}) {
       const seq = ++requestSeq;
 
       if (nextMode === 'bypass') {
-        if (activeVideo && chains.has(activeVideo)) {
-          applyGains(chains.get(activeVideo), 'bypass');
+        bypassChainIfAttached(activeVideo);
+        if (videoEl && videoEl !== activeVideo) {
+          bypassChainIfAttached(videoEl);
         }
-        if (videoEl && videoEl !== activeVideo && chains.has(videoEl)) {
-          applyGains(chains.get(videoEl), 'bypass');
-        }
+        activeVideo = null;
         currentMode = 'bypass';
         return {
           ok: true,
@@ -205,6 +227,19 @@ export function createYouTubeAudioEq(options = {}) {
         };
       }
 
+      // EME/DRM 或未設 crossOrigin 的跨網域影音呼叫 createMediaElementSource 不一定拋錯，但會靜音整支影片，須提前阻擋
+      if (!chains.has(videoEl) && (videoEl.mediaKeys || hasCrossOriginRestriction(videoEl))) {
+        bypassChainIfAttached(activeVideo);
+        activeVideo = null;
+        currentMode = 'bypass';
+        return {
+          ok: false,
+          mode: 'bypass',
+          reason: 'media-source-unavailable',
+          message: '無法接管此影片音訊（可能受 DRM 或跨來源限制），已維持原音。',
+        };
+      }
+
       if (!audioCtx) {
         const AudioContextCtor = getAudioContextCtor();
         if (typeof AudioContextCtor !== 'function') {
@@ -215,26 +250,22 @@ export function createYouTubeAudioEq(options = {}) {
             message: '此瀏覽器不支援 Web Audio API，無法使用 EQ 濾鏡。',
           };
         }
+        audioCtx = new AudioContextCtor();
       }
 
-      if (activeVideo && activeVideo !== videoEl && chains.has(activeVideo)) {
-        applyGains(chains.get(activeVideo), 'bypass');
-      }
-
-      let chain;
-      try {
-        chain = ensureChain(videoEl);
-      } catch {
+      if (audioCtx.state === 'closed') {
+        activeVideo = null;
         currentMode = 'bypass';
         return {
           ok: false,
           mode: 'bypass',
-          reason: 'media-source-unavailable',
-          message: '無法接管此影片音訊（可能已被其他外掛佔用或受 DRM 保護），已維持原音。',
+          reason: 'context-closed',
+          message: '音訊處理內容已被瀏覽器關閉，請重新整理分頁後再試。',
         };
       }
 
-      if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
+      // 先確認/喚醒 AudioContext 處於 running 再接管 <video>，避免 resume 失敗或途中取消時把原生聲音永久靜音
+      if (audioCtx.state !== 'running' && typeof audioCtx.resume === 'function') {
         try {
           await audioCtx.resume();
         } catch {
@@ -243,8 +274,22 @@ export function createYouTubeAudioEq(options = {}) {
         if (seq !== requestSeq) {
           return { ok: true, stale: true, mode: currentMode };
         }
+        if (audioCtx.state === 'closed') {
+          activeVideo = null;
+          currentMode = 'bypass';
+          return {
+            ok: false,
+            mode: 'bypass',
+            reason: 'context-closed',
+            message: '音訊處理內容已被瀏覽器關閉，請重新整理分頁後再試。',
+          };
+        }
         if (audioCtx.state !== 'running') {
-          applyGains(chain, 'bypass');
+          bypassChainIfAttached(videoEl);
+          if (activeVideo && activeVideo !== videoEl) {
+            bypassChainIfAttached(activeVideo);
+          }
+          activeVideo = null;
           currentMode = 'bypass';
           return {
             ok: false,
@@ -257,6 +302,24 @@ export function createYouTubeAudioEq(options = {}) {
 
       if (seq !== requestSeq) {
         return { ok: true, stale: true, mode: currentMode };
+      }
+
+      if (activeVideo && activeVideo !== videoEl) {
+        bypassChainIfAttached(activeVideo);
+      }
+
+      let chain;
+      try {
+        chain = ensureChain(videoEl);
+      } catch {
+        activeVideo = null;
+        currentMode = 'bypass';
+        return {
+          ok: false,
+          mode: 'bypass',
+          reason: 'media-source-unavailable',
+          message: '無法接管此影片音訊（可能已被其他外掛佔用或受 DRM 保護），已維持原音。',
+        };
       }
 
       activeVideo = videoEl;
@@ -274,8 +337,8 @@ export function createYouTubeAudioEq(options = {}) {
 
     resumeIfAttached(videoEl) {
       if (!videoEl || !chains.has(videoEl) || !audioCtx) return;
-      if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
-        // 影片恢復播放時若瀏覽器在背景暫停了 AudioContext，需立即喚醒以免有畫面無聲音
+      if (audioCtx.state !== 'running' && audioCtx.state !== 'closed' && typeof audioCtx.resume === 'function') {
+        // 影片恢復播放時若瀏覽器在背景暫停或中斷了 AudioContext（suspended / interrupted），需立即喚醒以免有畫面無聲音
         audioCtx.resume().catch(() => {});
       }
     },
