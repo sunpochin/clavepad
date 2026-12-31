@@ -145,6 +145,8 @@ const state = {
   ytApiPromise: /** @type {Promise<void>|null} */ (null),
   ytHost: 'https://www.youtube-nocookie.com',
   ytRetriedStandardHost: false,
+  activeYtVid: '',
+  activeYtLoadGen: 0,
   rafId: 0,
   catalogAbortController: /** @type {AbortController|null} */ (null),
   catalogSuggestion: /** @type {any} */ (null),
@@ -180,16 +182,22 @@ store.subscribe('song', (snap) => {
   state.activeSectionId = snap.activeSectionId;
 });
 
+store.subscribe('section', (snap) => {
+  state.activeSectionId = snap.activeSectionId;
+});
+
 store.subscribe('loop', (snap, meta) => {
   if (meta.topic !== 'loop') return;
   state.doc = snap.doc;
   state.activeSectionId = snap.activeSectionId;
 
-  if (meta.reason === 'disable-loop') {
-    dispatchPractice({ type: 'SET_LOOP_ENABLED', enabled: false, cancelRestOnDisable: meta.cancelRest });
-    state.loopEnabled = practiceFsm.getState().loopEnabled;
-  } else if (meta.reason === 'enable-loop') {
-    syncPracticeLoopFromDoc({ cancelRest: false, enabled: true });
+  if (meta.op === 'set-enabled') {
+    if (!meta.loopEnabled) {
+      dispatchPractice({ type: 'SET_LOOP_ENABLED', enabled: false, cancelRestOnDisable: meta.cancelRest });
+      state.loopEnabled = practiceFsm.getState().loopEnabled;
+    } else {
+      syncPracticeLoopFromDoc({ cancelRest: false, enabled: true });
+    }
   } else {
     syncPracticeLoopFromDoc({
       cancelRest: meta.cancelRest,
@@ -235,6 +243,9 @@ store.subscribe('doc', (snap, meta) => {
     if (meta.clearSeekGuard) {
       cancelPracticeRest('silent', { clearSeekGuard: true });
     }
+    renderLoopReadout();
+    renderTimelineBar();
+    renderPracticeUi();
   }
   if (meta.persist) {
     void persistCurrentDoc();
@@ -772,7 +783,7 @@ function applyIframePrivacyAttrs(player) {
 }
 
 async function mountYouTubeVideo(vid, useStandardHost = false, loadGen = store.getState().songLoadGen) {
-  if (loadGen > 0 && !store.isCurrentSongLoad(loadGen)) return;
+  if (!store.isCurrentSongLoad(loadGen)) return;
   cancelPracticeRest('silent', { clearSeekGuard: true });
   state.mode = 'youtube';
   state.availableRates = [...DEFAULT_YOUTUBE_RATES];
@@ -803,16 +814,20 @@ async function mountYouTubeVideo(vid, useStandardHost = false, loadGen = store.g
   try {
     await loadYouTubeApi();
   } catch (err) {
-    if (loadGen > 0 && !store.isCurrentSongLoad(loadGen)) return;
+    if (!store.isCurrentSongLoad(loadGen)) return;
     showPlayerError(0, err instanceof Error ? err.message : String(err));
     renderSpeedButtons();
     return;
   }
 
   // 等待 YouTube API 期間若已切歌或改用本機音檔，放棄掛載過期影片
-  if ((loadGen > 0 && !store.isCurrentSongLoad(loadGen)) || state.mode !== 'youtube') {
+  if (!store.isCurrentSongLoad(loadGen) || state.mode !== 'youtube') {
     return;
   }
+
+  // 統一以 state 追蹤當前掛載的影片與世代號，避免重用 YT.Player 時事件閉包殘留第 1 首歌的 vid/loadGen
+  state.activeYtVid = vid;
+  state.activeYtLoadGen = loadGen;
 
   // 若切換 host 或重新建立，先清掉舊播放器再掛新 DOM
   if (state.ytPlayer) {
@@ -835,6 +850,12 @@ async function mountYouTubeVideo(vid, useStandardHost = false, loadGen = store.g
   slot.id = 'yt-player-inner';
   els.ytMount.replaceChildren(slot);
 
+  const isActiveYtEvent = (ev) => (
+    (!ev || !ev.target || ev.target === state.ytPlayer) &&
+    state.mode === 'youtube' &&
+    store.isCurrentSongLoad(state.activeYtLoadGen)
+  );
+
   state.ytPlayer = new window.YT.Player(slot, {
     host: state.ytHost,
     videoId: vid,
@@ -848,7 +869,7 @@ async function mountYouTubeVideo(vid, useStandardHost = false, loadGen = store.g
     },
     events: {
       onReady: (ev) => {
-        if (state.mode !== 'youtube') return;
+        if (!isActiveYtEvent(ev)) return;
         state.ytReady = true;
         applyIframePrivacyAttrs(ev.target);
         updateAvailableYtRates();
@@ -857,7 +878,7 @@ async function mountYouTubeVideo(vid, useStandardHost = false, loadGen = store.g
         syncPlayButtonText();
       },
       onStateChange: (ev) => {
-        if (state.mode !== 'youtube') return;
+        if (!isActiveYtEvent(ev)) return;
         // YT.PlayerState: 1=PLAYING, 2=PAUSED, 3=BUFFERING, 0=ENDED
         const nowPerf = performance.now();
         const tMs = getYouTubeCurrentTimeMs(ev.target);
@@ -895,7 +916,7 @@ async function mountYouTubeVideo(vid, useStandardHost = false, loadGen = store.g
         syncPlayButtonText();
       },
       onPlaybackRateChange: (ev) => {
-        if (state.mode !== 'youtube') return;
+        if (!isActiveYtEvent(ev)) return;
         const reported = Number(ev.data);
         const nextRate = Number.isFinite(reported) && reported > 0 ? reported : 1;
         // 若使用者直接從 YouTube 齒輪改速，同步更新 requestedRate 以免殘留舊的貼齊提示
@@ -909,13 +930,13 @@ async function mountYouTubeVideo(vid, useStandardHost = false, loadGen = store.g
         store.setSpeed(nextRequested, nextRate, { reason: 'yt-ratechange' });
       },
       onError: (ev) => {
+        if (!isActiveYtEvent(ev)) return;
         const code = Number(ev.data);
         // nocookie 網域若在特定瀏覽器環境引發 Error 153，自動改用 youtube.com 重試一次
         if (code === 153 && !state.ytRetriedStandardHost) {
-          if (loadGen > 0 && !store.isCurrentSongLoad(loadGen)) return;
           state.ytRetriedStandardHost = true;
           say('nocookie 嵌入觸發 Error 153，自動改試標準 YouTube 嵌入…');
-          void mountYouTubeVideo(vid, true, loadGen);
+          void mountYouTubeVideo(state.activeYtVid, true, state.activeYtLoadGen);
           return;
         }
         dispatchPractice({ type: 'PLAYER_ERROR' });
@@ -981,6 +1002,11 @@ function updateAvailableYtRates() {
 }
 
 function mountLocalMedia(file) {
+  // 掛載本機音檔時同步作廢進行中的切歌與社群曲譜抓取，避免晚到的回應把模式翻回 YouTube
+  store.beginSongLoad();
+  state.catalogAbortController?.abort();
+  state.catalogAbortController = null;
+  hideCatalogBanner();
   cancelPracticeRest('silent', { clearSeekGuard: true });
   if (state.ytPlayer?.pauseVideo) {
     try { state.ytPlayer.pauseVideo(); } catch { /* 略過 */ }
@@ -1440,13 +1466,15 @@ function applyLoopNudge(which, deltaMs) {
     say(`已達循環 ${label} 點邊界（A/B 最小間距 ${MIN_LOOP_GAP_MS} ms）。`);
     return;
   }
-  store.setLoop(next, {
+  if (!store.setLoop(next, {
     reason: 'nudge',
     cancelRest: true,
     clearActiveSection: true,
     renderSections: true,
     persist: true,
-  });
+  })) {
+    return;
+  }
   say(`已微調循環 ${label} 點至 ${formatTimeCentis(next[field])}。`);
 }
 
@@ -1488,13 +1516,15 @@ function snapLoopPointToAnchor(which) {
     say(`找不到可讓 B 點保持合法順序與間距（>= ${MIN_LOOP_GAP_MS} ms）的第 1 拍錨點。`);
     return;
   }
-  store.setLoop({ ...state.doc.loop, [field]: clampedMs }, {
+  if (!store.setLoop({ ...state.doc.loop, [field]: clampedMs }, {
     reason: 'snap-anchor',
     cancelRest: true,
     clearActiveSection: true,
     renderSections: true,
     persist: true,
-  });
+  })) {
+    return;
+  }
   say(`已將循環 ${label} 點吸附至第 #${res.anchorIndex + 1} 錨點（${formatTimeCentis(clampedMs)}）。`);
 }
 
@@ -1563,13 +1593,15 @@ function commitLoopInput(which, inputEl, { restoreOnInvalid = false } = {}) {
     return;
   }
 
-  store.setLoop({ ...state.doc.loop, [field]: clampedMs }, {
+  if (!store.setLoop({ ...state.doc.loop, [field]: clampedMs }, {
     reason: 'input-commit',
     cancelRest: true,
     clearActiveSection: true,
     renderSections: true,
     persist: true,
-  });
+  })) {
+    return;
+  }
   say(`已將循環${which === 'a' ? '起點 A' : '終點 B'} 設為 ${formatted}${clampedMs !== parsed ? '（已夾緊至曲目長度）' : ''}。`);
 }
 
@@ -1602,7 +1634,7 @@ function maybeRefreshTimelineForDuration() {
 function applyLoopRange(aMs, bMs, message) {
   const { leadInMs, seekTargetMs } = getLoopStartTargetMs(aMs);
   // 使用者主動套用新循環範圍時清除舊的休息後 seek 守衛，避免卡在舊 B 點忽略新範圍
-  store.setLoop({ aMs, bMs }, {
+  if (!store.setLoop({ aMs, bMs }, {
     reason: 'apply-range',
     enabled: true,
     cancelRest: true,
@@ -1611,7 +1643,9 @@ function applyLoopRange(aMs, bMs, message) {
     renderPractice: true,
     renderSections: true,
     persist: true,
-  });
+  })) {
+    return;
+  }
   seekToMs(seekTargetMs, { internal: true });
   if (message) {
     const leadNote = leadInMs > 0 ? `（含 ${(leadInMs / 1000).toFixed(1)}s 前導）` : '';
@@ -2314,7 +2348,7 @@ function activateLoopSection(index) {
   if (!section || !state.doc) return;
   const { leadInMs, seekTargetMs } = getLoopStartTargetMs(section.aMs);
   // 切換已儲存區間屬於使用者主動跳轉，交由 Store 同步重設次數並解除殘留的 settling_seek 守衛
-  store.setLoop({ aMs: section.aMs, bMs: section.bMs }, {
+  if (!store.setLoop({ aMs: section.aMs, bMs: section.bMs }, {
     reason: 'activate-section',
     enabled: true,
     cancelRest: true,
@@ -2324,7 +2358,9 @@ function activateLoopSection(index) {
     renderPractice: true,
     renderSections: true,
     persist: true,
-  });
+  })) {
+    return;
+  }
 
   applySpeed(section.rate, false);
   seekToMs(seekTargetMs, { internal: true });
@@ -2942,14 +2978,16 @@ function bindEvents() {
   els.setABtn.addEventListener('click', () => {
     const ms = getCurrentTimeMs();
     const bMs = state.doc.loop.bMs !== null && state.doc.loop.bMs > ms ? state.doc.loop.bMs : null;
-    store.setLoop({ aMs: ms, bMs }, {
+    if (!store.setLoop({ aMs: ms, bMs }, {
       reason: 'set-a',
       cancelRest: true,
       clearActiveSection: true,
       renderPractice: true,
       renderSections: true,
       persist: true,
-    });
+    })) {
+      return;
+    }
     say(`已設循環起點 A：${formatTimeMs(ms)}`);
   });
   els.setBBtn.addEventListener('click', () => {
@@ -2960,7 +2998,7 @@ function bindEvents() {
       say('終點 B 必須晚於起點 A。');
       return;
     }
-    store.setLoop({ aMs, bMs: ms }, {
+    if (!store.setLoop({ aMs, bMs: ms }, {
       reason: 'set-b',
       enabled: true,
       cancelRest: true,
@@ -2968,7 +3006,10 @@ function bindEvents() {
       renderPractice: true,
       renderSections: true,
       persist: true,
-    });
+    })) {
+      say('終點 B 必須晚於起點 A。');
+      return;
+    }
     say(`已設循環區間：${formatTimeMs(aMs)} → ${formatTimeMs(ms)}（循環已開啟）`);
   });
   els.toggleLoopBtn.addEventListener('click', () => {
@@ -3231,13 +3272,15 @@ function bindEvents() {
       say('B 點已達曲目結尾，無法再往後擴展 1 句。');
       return;
     }
-    store.setLoop({ aMs: nextA, bMs: next.bMs }, {
+    if (!store.setLoop({ aMs: nextA, bMs: next.bMs }, {
       reason: 'expand-phrase',
       cancelRest: true,
       clearActiveSection: true,
       renderSections: true,
       persist: true,
-    });
+    })) {
+      return;
+    }
     say(`已將循環終點 B 往後擴展 1 句（8 拍）至 ${formatTimeCentis(next.bMs)}。`);
   });
 

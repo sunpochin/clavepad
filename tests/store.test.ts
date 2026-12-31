@@ -5,6 +5,7 @@ import {
   createClaveStore,
   type DocChangeMeta,
   type LoopChangeMeta,
+  type SectionChangeMeta,
   type SongChangeMeta,
   type SpeedChangeMeta,
   type StoreDocShape,
@@ -219,5 +220,68 @@ describe('createClaveStore', () => {
     expect(docEvents[1].loopChanged).toBe(true);
     expect(docEvents[1].clearSeekGuard).toBe(true);
     expect(store.getState().loopEnabled).toBe(false);
+  });
+
+  it('emits section topic on activeSectionId changes and skips duplicates (PR #37 P1)', () => {
+    const store = createClaveStore<TestDoc>();
+    const sectionEvents: Array<string | null> = [];
+    store.subscribe('section', (_snap, meta) => {
+      sectionEvents.push((meta as SectionChangeMeta).activeSectionId);
+    });
+
+    store.setActiveSectionId('sec-1');
+    store.setActiveSectionId('sec-1');
+    store.setActiveSectionId(null);
+    store.setActiveSectionId(null);
+    expect(sectionEvents).toEqual(['sec-1', null]);
+  });
+
+  it('exposes explicit loop op discriminant and rejects negative/non-finite bounds (PR #37 P2/P3)', () => {
+    const store = createClaveStore<TestDoc>();
+    const gen = store.beginSongLoad();
+    store.commitSongLoad(gen, 'yt:op', makeDoc('op', 'Op Song', 1000, 5000));
+
+    const ops: Array<{ op: string; reason: string; cancelRest: boolean }> = [];
+    store.subscribe('loop', (_snap, meta) => {
+      const m = meta as LoopChangeMeta;
+      ops.push({ op: m.op, reason: m.reason, cancelRest: m.cancelRest });
+    });
+
+    expect(store.setLoop({ aMs: -5, bMs: 5000 })).toBe(false);
+    expect(store.setLoop({ aMs: Number.NaN, bMs: 5000 })).toBe(false);
+    expect(store.setLoop({ aMs: 1000, bMs: Number.POSITIVE_INFINITY })).toBe(false);
+    expect(store.getState().doc?.loop).toEqual({ aMs: 1000, bMs: 5000 });
+
+    // 即使 reason 自訂為 'disable-loop'，op 仍應明確為 'set-loop'
+    expect(store.setLoop({ aMs: 1500, bMs: 5500 }, { reason: 'disable-loop' })).toBe(true);
+    expect(store.setLoopEnabled(true, { reason: 'custom-enable' })).toBe(true);
+    expect(store.setLoopEnabled(false, { reason: 'custom-disable', cancelRestOnDisable: false })).toBe(true);
+
+    expect(ops).toEqual([
+      { op: 'set-loop', reason: 'disable-loop', cancelRest: true },
+      { op: 'set-enabled', reason: 'custom-enable', cancelRest: false },
+      { op: 'set-enabled', reason: 'custom-disable', cancelRest: false },
+    ]);
+  });
+
+  it('sanitizes inverted loops in mutateDoc and guards app.js regressions (PR #37 P1/P2)', async () => {
+    const store = createClaveStore<TestDoc>();
+    const gen = store.beginSongLoad();
+    store.commitSongLoad(gen, 'yt:inv', makeDoc('inv', 'Inverted', 1000, 5000));
+    store.setLoopEnabled(true);
+
+    // 倒置區間在 mutateDoc 內比照 sanitizePracticeLoopRange 保留 A 並清除無效 B，且強制關閉 loopEnabled
+    store.mutateDoc((d) => ({ ...d, loop: { aMs: 5000, bMs: 3000 } }), { reason: 'bad-merge' });
+    expect(store.getState().doc?.loop).toEqual({ aMs: 5000, bMs: null });
+    expect(store.getState().loopEnabled).toBe(false);
+
+    const appSource = await Bun.file(new URL('../src/app.js', import.meta.url)).text();
+    expect(appSource).toContain("store.subscribe('section'");
+    expect(appSource).toContain('state.activeYtVid = vid;');
+    expect(appSource).toContain('state.activeYtLoadGen = loadGen;');
+    expect(appSource).toContain('isActiveYtEvent');
+    expect(appSource).toContain("if (meta.op === 'set-enabled')");
+    expect(appSource).not.toContain('loadGen > 0 &&');
+    expect(appSource).toMatch(/function mountLocalMedia\(file\) \{[\s\S]{0,300}store\.beginSongLoad\(\)/);
   });
 });

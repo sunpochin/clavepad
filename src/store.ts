@@ -2,7 +2,7 @@
 
 import type { BeatMapLoop } from './share-codec.js';
 
-export type StoreTopic = 'loop' | 'speed' | 'song' | 'doc';
+export type StoreTopic = 'loop' | 'speed' | 'song' | 'doc' | 'section';
 
 export interface StoreDocShape {
   vid: string;
@@ -22,6 +22,7 @@ export interface StoreSnapshot<TDoc extends StoreDocShape = StoreDocShape> {
 
 export interface LoopChangeMeta {
   topic: 'loop';
+  op: 'set-loop' | 'set-enabled';
   reason: string;
   prevLoop: BeatMapLoop;
   nextLoop: BeatMapLoop;
@@ -69,11 +70,17 @@ export interface DocChangeMeta<TDoc extends StoreDocShape = StoreDocShape> {
   clearSeekGuard: boolean;
 }
 
+export interface SectionChangeMeta {
+  topic: 'section';
+  activeSectionId: string | null;
+}
+
 export type StoreChangeMeta<TDoc extends StoreDocShape = StoreDocShape> =
   | LoopChangeMeta
   | SpeedChangeMeta
   | SongChangeMeta<TDoc>
-  | DocChangeMeta<TDoc>;
+  | DocChangeMeta<TDoc>
+  | SectionChangeMeta;
 
 export type StoreListener<TDoc extends StoreDocShape = StoreDocShape> = (
   snapshot: StoreSnapshot<TDoc>,
@@ -126,13 +133,29 @@ export interface ClaveStore<TDoc extends StoreDocShape = StoreDocShape> {
   mutateDoc: (updater: (doc: TDoc) => TDoc, opts?: MutateDocOptions) => TDoc | null;
 }
 
-function isValidBound(value: number | null | undefined): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+function parseLoopBound(value: number | null | undefined): { valid: boolean; value: number | null } {
+  if (value === null || value === undefined) return { valid: true, value: null };
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+    return { valid: true, value: Math.round(value) };
+  }
+  return { valid: false, value: null };
+}
+
+function sanitizeLoopStrict(loop: BeatMapLoop): BeatMapLoop | null {
+  const a = parseLoopBound(loop.aMs);
+  const b = parseLoopBound(loop.bMs);
+  if (!a.valid || !b.valid) return null;
+  // 守住核心不變量：A 與 B 同時存在時絕不允許 aMs >= bMs
+  if (a.value !== null && b.value !== null && a.value >= b.value) return null;
+  return { aMs: a.value, bMs: b.value };
 }
 
 function cloneLoop(loop: BeatMapLoop): BeatMapLoop {
-  const aMs = isValidBound(loop.aMs) ? Math.round(loop.aMs) : null;
-  const bMs = isValidBound(loop.bMs) ? Math.round(loop.bMs) : null;
+  const a = parseLoopBound(loop.aMs);
+  const b = parseLoopBound(loop.bMs);
+  const aMs = a.valid ? a.value : null;
+  // 與 sanitizePracticeLoopRange 保持一致：倒置區間時僅保留起點 A 並清掉無效 B
+  const bMs = b.valid && (aMs === null || b.value === null || b.value > aMs) ? b.value : null;
   return { aMs, bMs };
 }
 
@@ -165,6 +188,7 @@ export function createClaveStore<TDoc extends StoreDocShape = StoreDocShape>(
     speed: new Set(),
     song: new Set(),
     doc: new Set(),
+    section: new Set(),
   };
 
   function getState(): StoreSnapshot<TDoc> {
@@ -230,11 +254,8 @@ export function createClaveStore<TDoc extends StoreDocShape = StoreDocShape>(
 
   function setLoop(nextLoop: BeatMapLoop, opts: SetLoopOptions = {}): boolean {
     if (!doc) return false;
-    const cleanLoop = cloneLoop(nextLoop);
-    // 守住核心不變量：A 與 B 同時存在時絕不允許 aMs >= bMs
-    if (cleanLoop.aMs !== null && cleanLoop.bMs !== null && cleanLoop.aMs >= cleanLoop.bMs) {
-      return false;
-    }
+    const cleanLoop = sanitizeLoopStrict(nextLoop);
+    if (!cleanLoop) return false;
 
     const prevLoop = cloneLoop(doc.loop);
     const complete = isCompleteLoop(cleanLoop);
@@ -242,24 +263,32 @@ export function createClaveStore<TDoc extends StoreDocShape = StoreDocShape>(
       ? Boolean(opts.enabled && complete)
       : Boolean(loopEnabled && complete);
 
-    const hasLifecycleEffect = Boolean(
-      opts.cancelRest ||
-      opts.resetReps ||
-      opts.clearSeekGuard ||
-      opts.persist ||
-      opts.clearActiveSection ||
-      opts.activeSectionId !== undefined,
-    );
-    // 若區間數值、啟用狀態與副作用旗標皆未改變，略過重複寫入與重繪；
-    // 拖曳放開（finishDrag）等情境會帶入 persist/cancelRest，仍會正常派發一次提交。
-    if (isSameLoop(prevLoop, cleanLoop) && nextEnabled === loopEnabled && !hasLifecycleEffect) {
+    const sameValues = isSameLoop(prevLoop, cleanLoop) && nextEnabled === loopEnabled;
+    // 預設值與無動作略過邏輯一致：數值改變時預設 cancelRest/persist/renderSections 為 true；
+    // 數值未變時僅在呼叫端明確要求副作用（如拖曳放開 finishDrag）才派發一次提交。
+    const cancelRest = opts.cancelRest ?? !sameValues;
+    const resetReps = opts.resetReps ?? false;
+    const clearSeekGuard = opts.clearSeekGuard ?? false;
+    const persist = opts.persist ?? !sameValues;
+    const clearActiveSection = opts.clearActiveSection ?? false;
+    const renderPractice = opts.renderPractice ?? false;
+    const renderSections = opts.renderSections ?? !sameValues;
+
+    const hasLifecycleEffect =
+      cancelRest ||
+      resetReps ||
+      clearSeekGuard ||
+      persist ||
+      clearActiveSection ||
+      opts.activeSectionId !== undefined;
+
+    if (sameValues && !hasLifecycleEffect) {
       return false;
     }
 
     doc = { ...doc, loop: cleanLoop };
     loopEnabled = nextEnabled;
 
-    const clearActiveSection = opts.clearActiveSection ?? false;
     if (opts.activeSectionId !== undefined) {
       activeSectionId = opts.activeSectionId;
     } else if (clearActiveSection) {
@@ -268,19 +297,20 @@ export function createClaveStore<TDoc extends StoreDocShape = StoreDocShape>(
 
     emit('loop', {
       topic: 'loop',
+      op: 'set-loop',
       reason: opts.reason ?? 'set-loop',
       prevLoop,
       nextLoop: cleanLoop,
       loopEnabled,
       explicitEnabled: opts.enabled,
-      cancelRest: opts.cancelRest ?? true,
-      resetReps: opts.resetReps ?? false,
-      clearSeekGuard: opts.clearSeekGuard ?? false,
-      persist: opts.persist ?? true,
+      cancelRest,
+      resetReps,
+      clearSeekGuard,
+      persist,
       clearActiveSection,
       activeSectionId,
-      renderPractice: opts.renderPractice ?? false,
-      renderSections: opts.renderSections ?? true,
+      renderPractice,
+      renderSections,
     });
     return true;
   }
@@ -297,6 +327,7 @@ export function createClaveStore<TDoc extends StoreDocShape = StoreDocShape>(
 
     emit('loop', {
       topic: 'loop',
+      op: 'set-enabled',
       reason: opts.reason ?? (nextEnabled ? 'enable-loop' : 'disable-loop'),
       prevLoop: currentLoop,
       nextLoop: currentLoop,
@@ -337,7 +368,12 @@ export function createClaveStore<TDoc extends StoreDocShape = StoreDocShape>(
   }
 
   function setActiveSectionId(sectionId: string | null): void {
+    if (activeSectionId === sectionId) return;
     activeSectionId = sectionId;
+    emit('section', {
+      topic: 'section',
+      activeSectionId,
+    });
   }
 
   function mutateDoc(updater: (current: TDoc) => TDoc, opts: MutateDocOptions = {}): TDoc | null {
@@ -347,7 +383,7 @@ export function createClaveStore<TDoc extends StoreDocShape = StoreDocShape>(
     const nextLoop = cloneLoop(updated.loop);
     const loopChanged = !isSameLoop(prevLoop, nextLoop);
     doc = { ...updated, loop: nextLoop };
-    if (loopChanged && !isCompleteLoop(nextLoop)) {
+    if (!isCompleteLoop(nextLoop)) {
       loopEnabled = false;
     }
 
