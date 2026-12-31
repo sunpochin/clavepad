@@ -64,15 +64,27 @@ interface MockBiquadNode extends MockAudioNode {
   Q: { value: number };
 }
 
+type MockContextState = 'running' | 'suspended' | 'interrupted' | 'closed';
+
+interface MockAudioContextHandle {
+  state: MockContextState;
+  currentTime: number;
+  closeCalls: number;
+  resumeCalls: number;
+  sourceCalls: unknown[];
+  gainNodes: MockGainNode[];
+  biquadNodes: MockBiquadNode[];
+}
+
 function makeMockHarness(options: {
-  initialState?: 'running' | 'suspended';
+  initialState?: MockContextState;
   throwOnCreateSource?: boolean;
-  resumeImpl?: (ctx: MockAudioContext) => Promise<void>;
+  resumeImpl?: (ctx: MockAudioContextHandle) => Promise<void>;
 } = {}) {
-  const createdContexts: MockAudioContext[] = [];
+  const createdContexts: MockAudioContextHandle[] = [];
 
   class MockAudioContext {
-    state: 'running' | 'suspended' = options.initialState ?? 'running';
+    state: MockContextState = options.initialState ?? 'running';
     currentTime = 1.25;
     closeCalls = 0;
     resumeCalls = 0;
@@ -317,12 +329,12 @@ describe('createYouTubeAudioEq Web Audio 控制器', () => {
   });
 
   test('非同步 resume 期間若使用者切回 bypass，晚到的結果不得覆蓋新模式也不接管影片', async () => {
-    let resolveResume: (() => void) | null = null;
+    const resumeHolder: { fn: (() => void) | null } = { fn: null };
     const harness = makeMockHarness({
       initialState: 'suspended',
       resumeImpl: (ctx) =>
         new Promise<void>((resolve) => {
-          resolveResume = () => {
+          resumeHolder.fn = () => {
             ctx.state = 'running';
             resolve();
           };
@@ -336,8 +348,8 @@ describe('createYouTubeAudioEq Web Audio 控制器', () => {
     const bypassNow = await eq.setMode('bypass', video);
     expect(bypassNow.mode).toBe('bypass');
 
-    expect(resolveResume).not.toBeNull();
-    resolveResume?.();
+    expect(resumeHolder.fn).not.toBeNull();
+    resumeHolder.fn?.();
     const settled = await pendingLowpass;
     expect(settled.stale).toBe(true);
     expect(eq.getMode()).toBe('bypass');

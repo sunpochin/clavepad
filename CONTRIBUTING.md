@@ -13,18 +13,22 @@ ClavePad uses **Bun** and **zero npm runtime dependencies** (no `npm install` ne
 # 1. Fork & clone, then create a feature branch from main
 git checkout -b feat/your-scoped-topic
 
-# 2. Run unit tests
+# 2. Install devDependencies (only TypeScript for static typecheck; zero runtime deps)
+bun install --frozen-lockfile
+
+# 3. Run static typecheck & unit tests
+bun run typecheck
 bun test
 
-# 3. Run the local static server (http://localhost:4173)
+# 4. Run the local static server (http://localhost:4173; transpiles src/*.ts on the fly)
 bun run dev
 
-# 4. Verify the Cloudflare static bundle output
+# 5. Verify the Cloudflare static bundle output
 bun run build
 ls -la dist
 ```
 
-> **Plain-language tip（白話說）**: `bun run build` only packs `index.html`, `src/`, `LICENSE`, and `_headers` into `dist/`. Never commit `dist/` to Git.
+> **Plain-language tip（白話說）**: `src/` 裡的 `.ts` 檔案在本地開發與打包時會由 Bun 直接轉成瀏覽器看得懂的 `.js`，完全不需要複雜打包工具，也不會增加上線後的任何外部套件；`bun run build` 只會輸出靜態執行檔到 `dist/`，請勿把 `dist/` 提交進 Git。
 
 ---
 
@@ -34,8 +38,8 @@ Keep pure logic decoupled from DOM and browser APIs so modules stay easy to unit
 
 | File | Layer | Responsibility |
 | --- | --- | --- |
-| [src/beat-engine.js](src/beat-engine.js) | Pure Logic (no DOM) | `parseYouTubeId`, anchor normalization, piecewise linear beat interpolation, 16-step accent maps (`1-5`, `conga`, `son`, `rumba`), `createSmoothClock()`. |
-| [src/share-codec.js](src/share-codec.js) | Pure Logic (no DOM) | Document whitelist validation, prototype-pollution guards, `z1.`/`j1.` URL hash compression, and non-destructive `mergeDocuments()`. |
+| [src/beat-engine.ts](src/beat-engine.ts) | Pure Logic (no DOM) | `parseYouTubeId`, anchor normalization, piecewise linear beat interpolation, 16-step accent maps (`1-5`, `conga`, `son`, `rumba`), `createSmoothClock()`. |
+| [src/share-codec.ts](src/share-codec.ts) | Pure Logic (no DOM) | Document whitelist validation, prototype-pollution guards, `z1.`/`j1.` URL hash compression, and non-destructive `mergeDocuments()`. |
 | [src/audio-cue.js](src/audio-cue.js) | Web Audio Helper | Synthesized woodblock Clave & Conga cues + off-video rhythm previewer. |
 | [src/storage.js](src/storage.js) | Local Persistence | IndexedDB (`clavepad-v1`) primary store with `localStorage` fallback + profile storage. |
 | [src/songs.js](src/songs.js) | Seed Data | 4 preloaded real YouTube songs with `[示範範本]` demo layers (including `OYtHvS7n7ic` for `UNPLAYABLE` fallback testing). |

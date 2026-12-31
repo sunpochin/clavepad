@@ -1,10 +1,12 @@
 /* 檔案用途：打包 ClavePad 靜態資產至 dist/ 並產生 Cloudflare _headers 安全標頭（含 YouTube 所需 Referrer-Policy 與 CSP）。所在層：建置腳本。主要關聯：wrangler.jsonc、package.json、index.html、src/*。 */
 
-import { mkdir, readdir, rm, stat, copyFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, copyFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const DIST = path.join(ROOT, 'dist');
+// 使用 Bun 原生轉譯器將 src/*.ts 轉為瀏覽器原生 ES Modules，維持零執行期依賴與原 CSP
+const tsTranspiler = new Bun.Transpiler({ loader: 'ts', target: 'browser' });
 
 const HEADERS_CONTENT = `/*
   Referrer-Policy: strict-origin-when-cross-origin
@@ -55,6 +57,60 @@ export async function copyDir(
   return { count, bytes };
 }
 
+/** 將 TypeScript 原始碼轉譯為瀏覽器可直接載入的 ES Module JavaScript */
+export function transpileTypeScript(source: string): string {
+  return tsTranspiler.transformSync(source);
+}
+
+/**
+ * 複製並轉譯 src/ 目錄至 dist/src/：
+ * - .ts 檔（排除 .d.ts）會轉譯為同名 .js，確保 dist/ 僅含瀏覽器可執行資產
+ * - 若同目錄同時存在同名 .ts 與 .js 則立即報錯，避免單一來源衝突
+ */
+export async function buildSrcDir(
+  srcDir: string,
+  destDir: string,
+): Promise<{ count: number; bytes: number }> {
+  await mkdir(destDir, { recursive: true });
+  let count = 0;
+  let bytes = 0;
+  const entries = await readdir(srcDir, { withFileTypes: true });
+  const fileNames = new Set(entries.filter((e) => e.isFile()).map((e) => e.name));
+
+  for (const entry of entries) {
+    const srcPath = path.join(srcDir, entry.name);
+    if (entry.isDirectory()) {
+      const sub = await buildSrcDir(srcPath, path.join(destDir, entry.name));
+      count += sub.count;
+      bytes += sub.bytes;
+    } else if (entry.isFile()) {
+      // 型別宣告檔僅供開發期檢查，不得發佈至靜態 runtime 目錄
+      if (entry.name.endsWith('.d.ts')) continue;
+
+      if (entry.name.endsWith('.ts')) {
+        const jsName = `${entry.name.slice(0, -3)}.js`;
+        if (fileNames.has(jsName)) {
+          throw new Error(`重複模組來源：${srcPath} 與 ${jsName} 不可同時存在。`);
+        }
+        const raw = await readFile(srcPath, 'utf8');
+        const compiled = transpileTypeScript(raw);
+        const destPath = path.join(destDir, jsName);
+        await writeFile(destPath, compiled, 'utf8');
+        const info = await stat(destPath);
+        count += 1;
+        bytes += info.size;
+      } else {
+        const destPath = path.join(destDir, entry.name);
+        await copyFile(srcPath, destPath);
+        const info = await stat(destPath);
+        count += 1;
+        bytes += info.size;
+      }
+    }
+  }
+  return { count, bytes };
+}
+
 async function build() {
   // 清空重建 dist，確保不包含測試檔、server.ts 或暫存檔
   await rm(DIST, { recursive: true, force: true });
@@ -72,7 +128,7 @@ async function build() {
     totalBytes += info.size;
   }
 
-  const srcStats = await copyDir(path.join(ROOT, 'src'), path.join(DIST, 'src'));
+  const srcStats = await buildSrcDir(path.join(ROOT, 'src'), path.join(DIST, 'src'));
   totalFiles += srcStats.count;
   totalBytes += srcStats.bytes;
 

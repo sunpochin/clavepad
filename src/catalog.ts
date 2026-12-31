@@ -1,23 +1,34 @@
-/* 檔案用途：CC0 靜態節拍曲譜庫（Static BeatMap Catalog）同源載入與安全驗證純模組。所在層：純邏輯／資料存取層（零 DOM 依賴）。主要關聯：share-codec.js、app.js、scripts/validate-catalog.ts、tests/catalog.test.ts。 */
+/* 檔案用途：CC0 靜態節拍曲譜庫（Static BeatMap Catalog）同源載入與安全驗證純模組。所在層：純邏輯／資料存取層（零 DOM 依賴）。主要關聯：share-codec.ts、app.js、scripts/validate-catalog.ts、tests/catalog.test.ts。 */
 
-import { MAX_PAYLOAD_BYTES, validateDocument } from './share-codec.js';
+import { MAX_PAYLOAD_BYTES, validateDocument, type BeatMapDocument } from './share-codec.js';
 
 /** 嚴格 11 碼 YouTube ID 白名單，防止路徑穿越（../）、查詢字串與非預期 URL */
 export const CATALOG_VID_RE = /^[A-Za-z0-9_-]{11}$/;
+
+export type CatalogFetchLike = (
+  input: string,
+  init?: { signal?: AbortSignal },
+) => Promise<Pick<Response, 'ok' | 'headers' | 'body' | 'text' | 'json'>>;
+
+export interface FetchCommunityBeatMapOptions {
+  basePath?: string;
+  fetchImpl?: CatalogFetchLike;
+  signal?: AbortSignal;
+}
 
 const textEncoder = new TextEncoder();
 const UNSAFE_BASE_PATH_RE = /^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/\/)|[?#]/;
 
 /**
  * 串流限額讀取 UTF-8 文字回應，避免伺服器省略或偽造 Content-Length 時整包緩衝進記憶體。
- * @param {Response} response
- * @param {number} maxBytes
- * @param {AbortSignal | undefined} signal
- * @returns {Promise<string | null>}
  */
-async function readResponseTextBounded(response, maxBytes, signal) {
-  const reader = response.body.getReader();
-  const chunks = [];
+async function readResponseTextBounded(
+  body: ReadableStream<Uint8Array>,
+  maxBytes: number,
+  signal: AbortSignal | undefined,
+): Promise<string | null> {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
   let total = 0;
   try {
     while (true) {
@@ -59,12 +70,11 @@ async function readResponseTextBounded(response, maxBytes, signal) {
  * - 所有靜態 JSON 一律視為不可信資料，須通過 `validateDocument()` 白名單重建且確認 `doc.vid === vid`。
  * - HTTP 404、非 OK 回應、離線／網路錯誤、格式錯誤與 `AbortError` 取消皆安靜回傳 `null`，避免阻斷播放器載入或產生雜訊例外；
  *   呼叫端應搭配 `AbortSignal` 與自身請求狀態判斷是否丟棄過期結果。
- *
- * @param {string} vid - 11 碼 YouTube 影片 ID
- * @param {{basePath?: string, fetchImpl?: typeof fetch, signal?: AbortSignal}} [options]
- * @returns {Promise<ReturnType<typeof validateDocument> | null>}
  */
-export async function fetchCommunityBeatMap(vid, options = {}) {
+export async function fetchCommunityBeatMap(
+  vid: string,
+  options: FetchCommunityBeatMapOptions = {},
+): Promise<BeatMapDocument | null> {
   const {
     basePath = './catalog',
     fetchImpl = globalThis.fetch,
@@ -102,9 +112,9 @@ export async function fetchCommunityBeatMap(vid, options = {}) {
       }
     }
 
-    let parsed;
+    let parsed: unknown;
     if (response.body && typeof response.body.getReader === 'function') {
-      const rawText = await readResponseTextBounded(response, MAX_PAYLOAD_BYTES, signal);
+      const rawText = await readResponseTextBounded(response.body, MAX_PAYLOAD_BYTES, signal);
       if (rawText === null || signal?.aborted) return null;
       parsed = JSON.parse(rawText);
     } else if (typeof response.text === 'function') {

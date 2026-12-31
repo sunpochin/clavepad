@@ -1,11 +1,13 @@
-/* 檔案用途：打包並驗證 ClavePad Chrome MV3 輕量外掛至 dist-extension/，同步單一來源 src/beat-engine.js 與 src/share-codec.js。所在層：建置腳本。主要關聯：extension/manifest.json、package.json、tests/extension-bridge.test.ts。 */
+/* 檔案用途：打包並驗證 ClavePad Chrome MV3 輕量外掛至 dist-extension/，同步並轉譯單一來源 src/beat-engine.ts 與 src/share-codec.ts。所在層：建置腳本。主要關聯：extension/manifest.json、package.json、tests/extension-bridge.test.ts。 */
 
-import { copyFile, mkdir, readFile, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const EXT_SRC = path.join(ROOT, 'extension');
 const DEFAULT_OUT = path.join(ROOT, 'dist-extension');
+// 支援漸進式 TS 遷移：若來源已改為 .ts 則自動轉譯成 Chrome MV3 可載入的 .js
+const tsTranspiler = new Bun.Transpiler({ loader: 'ts', target: 'browser' });
 
 const ALLOWED_MATCH_ORIGIN = 'https://www.youtube.com/*';
 const ALLOWED_PERMISSIONS = new Set(['storage']);
@@ -108,21 +110,41 @@ export async function buildExtension(options: { outDir?: string; quiet?: boolean
   let totalFiles = 0;
   let totalBytes = 0;
 
-  const copyTracked = async (srcPath: string, fileName: string) => {
-    const destPath = path.join(outDir, fileName);
-    await copyFile(srcPath, destPath);
+  const emitFile = async (sourceDir: string, outFileName: string) => {
+    const destPath = path.join(outDir, outFileName);
+    const jsPath = path.join(sourceDir, outFileName);
+
+    if (outFileName.endsWith('.js')) {
+      const tsPath = path.join(sourceDir, `${outFileName.slice(0, -3)}.ts`);
+      const hasTs = await Bun.file(tsPath).exists();
+      const hasJs = await Bun.file(jsPath).exists();
+      if (hasTs && hasJs) {
+        throw new Error(`重複模組來源：${tsPath} 與 ${jsPath} 不可同時存在。`);
+      }
+      if (hasTs) {
+        const raw = await readFile(tsPath, 'utf8');
+        const compiled = tsTranspiler.transformSync(raw);
+        await writeFile(destPath, compiled, 'utf8');
+        const info = await stat(destPath);
+        totalFiles += 1;
+        totalBytes += info.size;
+        return;
+      }
+    }
+
+    await copyFile(jsPath, destPath);
     const info = await stat(destPath);
     totalFiles += 1;
     totalBytes += info.size;
   };
 
   for (const name of EXTENSION_STATIC_FILES) {
-    await copyTracked(path.join(EXT_SRC, name), name);
+    await emitFile(EXT_SRC, name);
   }
   for (const name of SHARED_CORE_FILES) {
-    await copyTracked(path.join(ROOT, 'src', name), name);
+    await emitFile(path.join(ROOT, 'src'), name);
   }
-  await copyTracked(path.join(ROOT, 'LICENSE'), 'LICENSE');
+  await emitFile(ROOT, 'LICENSE');
 
   // 確認 manifest 引用的每一個檔案都真實存在於輸出資料夾
   for (const relFile of validation.referencedFiles) {
