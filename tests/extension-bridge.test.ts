@@ -224,8 +224,8 @@ describe('Manifest V3 安全邊界與建置產物驗證', () => {
     ).toThrow();
   });
 
-  test('extension/content.js 與 audio-eq.js 禁止使用 innerHTML 與動態執行 API', async () => {
-    for (const fileName of ['content.js', 'audio-eq.js']) {
+  test('extension/content.ts 與 audio-eq.ts 禁止使用 innerHTML 與動態執行 API', async () => {
+    for (const fileName of ['content.ts', 'audio-eq.ts']) {
       const rawCode = await readFile(path.join(ROOT, 'extension', fileName), 'utf8');
       // 僅移除註解後再檢查實際程式碼，避免解釋安全決策的繁中註解造成誤報
       const code = rawCode.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
@@ -272,6 +272,12 @@ describe('Manifest V3 安全邊界與建置產物驗證', () => {
       const builtCodec = await import(pathToFileURL(path.join(tmpOut, 'share-codec.js')).href);
       const tokenOut = await builtCodec.encodeSharePayload(createBlankOverlayDoc('OYtHvS7n7ic', 'Smoke Test'));
       expect(tokenOut.token.startsWith('z1.') || tokenOut.token.startsWith('j1.')).toBe(true);
+
+      // 確認轉譯後的 content.js 不含頂層 ESM import（MV3 content script 需以經典腳本載入）且未漏出 .ts/.d.ts
+      const builtContent = await readFile(path.join(tmpOut, 'content.js'), 'utf8');
+      expect(builtContent).not.toMatch(/^\s*import\s/m);
+      const outNames = await import('node:fs/promises').then((m) => m.readdir(tmpOut));
+      expect(outNames.some((n) => n.endsWith('.ts') || n.endsWith('.d.ts'))).toBe(false);
     } finally {
       await rm(tmpOut, { recursive: true, force: true });
     }
@@ -641,7 +647,7 @@ describe('PR #19 審查問題回歸測試', () => {
         },
       });
 
-      const contentUrl = `${pathToFileURL(path.join(ROOT, 'extension', 'content.js')).href}?case=${Date.now()}`;
+      const contentUrl = `${pathToFileURL(path.join(ROOT, 'extension', 'content.ts')).href}?case=${Date.now()}`;
       await import(contentUrl);
       // 動態載入多個 ESM 模組會跨 macrotask，等待 host 實際掛載後再斷言，避免微任務未完就進入 finally
       for (let i = 0; i < 40 && fakeDocEl.children.length === 0; i++) {
@@ -1134,7 +1140,8 @@ describe('PR #19 審查問題回歸測試', () => {
       const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'clavepad-ext-race-'));
       const tmpContentPath = path.join(tmpDir, 'content.js');
       try {
-        await writeFile(tmpContentPath, await readFile(path.join(ROOT, 'extension', 'content.js'), 'utf8'));
+        const compiled = transpileTypeScript(await readFile(path.join(ROOT, 'extension', 'content.ts'), 'utf8'));
+        await writeFile(tmpContentPath, compiled);
         await import(pathToFileURL(tmpContentPath).href);
         for (let i = 0; i < 40 && fakeDocEl.children.length === 0; i++) {
           await flush(5);

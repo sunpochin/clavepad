@@ -1,9 +1,69 @@
-/* 檔案用途：YouTube 原生 /watch 頁面的 Chrome MV3 Shadow DOM 浮動控制條，直讀 <video.html5-main-video> 避開 Error 150 與 IFrame 延遲，並共用 beat-engine.js 與 share-codec.js。所在層：外掛內容腳本。主要關聯：extension/manifest.json、extension/bridge.js、extension/overlay.css。 */
+/* 檔案用途：YouTube 原生 /watch 頁面的 Chrome MV3 Shadow DOM 浮動控制條，直讀 <video.html5-main-video> 避開 Error 150 與 IFrame 延遲，並共用 beat-engine.ts 與 share-codec.ts。所在層：外掛內容腳本。主要關聯：extension/manifest.json、extension/bridge.ts、extension/overlay.css。 */
+
+import type * as AudioEqModule from './audio-eq.js';
+import type * as BeatEngineModule from '../src/beat-engine.js';
+import type * as ShareCodecModule from '../src/share-codec.js';
+import type * as BridgeModule from './bridge.js';
+import type { EqMode } from './audio-eq.js';
+import type { BeatAnchor, ClaveDirection, ClaveType } from '../src/beat-engine.js';
+import type { BeatMapDocument, NoteTag } from '../src/share-codec.js';
+import type { DockPosition, FilterMode, OverlayPrefs } from './bridge.js';
+
+interface BeatCellEl extends HTMLDivElement {
+  label: HTMLSpanElement;
+  symbol: HTMLSpanElement;
+}
+
+interface OverlayUiRefs {
+  badgeBtn: HTMLButtonElement;
+  badgeLabel: HTMLSpanElement;
+  panel: HTMLElement;
+  clavePill: HTMLSpanElement;
+  metaTime: HTMLSpanElement;
+  claveTypeBtn: HTMLButtonElement;
+  shareToggleBtn: HTMLButtonElement;
+  filterButtons: HTMLButtonElement[];
+  eqButtons: HTMLButtonElement[];
+  eqReadout: HTMLSpanElement;
+  blindBtn: HTMLButtonElement;
+  blindVeil: HTMLButtonElement;
+  countBox: HTMLDivElement;
+  legend: HTMLDivElement;
+  substatus: HTMLDivElement;
+  cells: BeatCellEl[];
+  loopReadout: HTMLSpanElement;
+  loopToggleBtn: HTMLButtonElement;
+  undoBtn: HTMLButtonElement;
+  clearAnchorsBtn: HTMLButtonElement;
+  noteBanner: HTMLDivElement;
+  noteRole: HTMLSpanElement;
+  noteText: HTMLSpanElement;
+  shareDrawer: HTMLDivElement;
+  shareImportInput: HTMLTextAreaElement;
+  shareExportOutput: HTMLTextAreaElement;
+  webAppInput: HTMLInputElement;
+  notesList: HTMLDivElement;
+  status: HTMLDivElement;
+}
+
+type HAttrValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | Record<string, string | number | boolean>
+  | ((ev: Event) => unknown);
+
+type HChild = Node | string | number | boolean | null | undefined | HChild[];
+
+type OverlayGlobal = typeof globalThis & { __clavepadOverlayBooted?: boolean };
 
 (() => {
+  const g = globalThis as OverlayGlobal;
   // 防止重複注入（例如重載擴充套件或 SPA 多次觸發）
-  if (globalThis.__clavepadOverlayBooted) return;
-  globalThis.__clavepadOverlayBooted = true;
+  if (g.__clavepadOverlayBooted) return;
+  g.__clavepadOverlayBooted = true;
 
   const HOST_TAG_ID = 'clavepad-mv3-overlay-host';
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -14,7 +74,11 @@
    * 建構安全 DOM 節點：一律以 textContent 與 setAttribute 填入資料，完全不使用 innerHTML，
    * 杜絕筆記、標題或作者字串造成 XSS。
    */
-  function h(tag, attrs = {}, ...children) {
+  function h<K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    attrs: Record<string, HAttrValue> = {},
+    ...children: HChild[]
+  ): HTMLElementTagNameMap[K] {
     const node = document.createElement(tag);
     for (const [key, value] of Object.entries(attrs || {})) {
       if (value === undefined || value === null || value === false) continue;
@@ -27,22 +91,30 @@
           node.dataset[dk] = String(dv);
         }
       } else if (key.startsWith('on') && typeof value === 'function') {
-        node.addEventListener(key.slice(2).toLowerCase(), value);
+        node.addEventListener(key.slice(2).toLowerCase(), value as EventListener);
       } else if (value === true) {
         node.setAttribute(key, '');
       } else {
         node.setAttribute(key, String(value));
       }
     }
-    for (const child of children.flat()) {
-      if (child === null || child === undefined || child === false) continue;
-      node.append(child instanceof Node ? child : document.createTextNode(String(child)));
-    }
+    const appendFlat = (items: HChild[]) => {
+      for (const child of items) {
+        if (Array.isArray(child)) {
+          appendFlat(child);
+        } else if (child === null || child === undefined || child === false) {
+          continue;
+        } else {
+          node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+        }
+      }
+    };
+    appendFlat(children);
     return node;
   }
 
   /** 建立 ClavePad 雙木棒幾何標誌 SVG（純靜態座標，不含任何外部資料） */
-  function createBrandSvg(size = 18) {
+  function createBrandSvg(size = 18): SVGSVGElement {
     const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('viewBox', '0 0 32 32');
     svg.setAttribute('width', String(size));
@@ -72,7 +144,7 @@
   }
 
   /** 封裝 chrome.storage.local 讀取（async/await + 錯誤隔離） */
-  async function storageGet(key) {
+  async function storageGet(key: string): Promise<unknown> {
     try {
       const result = await chrome.storage.local.get(key);
       return result?.[key];
@@ -82,7 +154,7 @@
   }
 
   /** 封裝 chrome.storage.local 寫入（async/await + 錯誤隔離） */
-  async function storageSet(key, value) {
+  async function storageSet(key: string, value: unknown): Promise<boolean> {
     try {
       await chrome.storage.local.set({ [key]: value });
       return true;
@@ -92,20 +164,21 @@
   }
 
   /** 判斷鍵盤事件實際目標是否為可輸入元件（使用 composedPath 穿透 Shadow DOM 邊界） */
-  function isEditableEvent(ev) {
+  function isEditableEvent(ev: Event): boolean {
     const path = typeof ev.composedPath === 'function' ? ev.composedPath() : [ev.target];
     for (const node of path) {
       if (!node || typeof node !== 'object') continue;
-      const tag = node.tagName;
+      const el = node as { tagName?: string; isContentEditable?: boolean };
+      const tag = el.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
-      if (node.isContentEditable) return true;
+      if (el.isContentEditable) return true;
     }
     return false;
   }
 
-  async function boot() {
+  async function boot(): Promise<void> {
     // 透過 web_accessible_resources 動態載入單一來源純模組（不重複拷貝進 content.js）
-    const [audioEq, beatEngine, shareCodec, bridge, cssText] = await Promise.all([
+    const [audioEq, beatEngine, shareCodec, bridge, cssText] = await (Promise.all([
       import(chrome.runtime.getURL('audio-eq.js')),
       import(chrome.runtime.getURL('beat-engine.js')),
       import(chrome.runtime.getURL('share-codec.js')),
@@ -114,7 +187,13 @@
         if (!res.ok) throw new Error('無法載入 overlay.css');
         return res.text();
       }),
-    ]);
+    ]) as Promise<[
+      typeof AudioEqModule,
+      typeof BeatEngineModule,
+      typeof ShareCodecModule,
+      typeof BridgeModule,
+      string,
+    ]>);
 
     const {
       createYouTubeAudioEq,
@@ -163,37 +242,37 @@
 
     // 偏好與當前歌曲執行狀態（eqMode 故意不持久化，避免下次看非 Salsa 影片時預設悶音或觸發自動播放限制）
     const audioEqCtrl = createYouTubeAudioEq();
-    let prefs = normalizePrefs(await storageGet(PREFS_STORAGE_KEY));
-    let pendingVid = null;
-    let currentVid = null;
-    let currentDoc = null;
+    let prefs: OverlayPrefs = normalizePrefs(await storageGet(PREFS_STORAGE_KEY));
+    let pendingVid: string | null = null;
+    let currentVid: string | null = null;
+    let currentDoc: BeatMapDocument | null = null;
     let docCorruptWarning = '';
-    let eqMode = 'bypass';
+    let eqMode: EqMode = 'bypass';
     let loopEnabled = false;
     let peeking = false;
     let shareDrawerOpen = false;
     let clearArmed = false;
-    let clearArmTimer = null;
+    let clearArmTimer: number | null = null;
     let lastLoopSeekAt = 0;
     let lastActiveStep = -2;
     let lastGridSignature = '';
     let lastActiveNoteSignature = '';
 
     // 資源生命週期追蹤，確保切換影片或收合時完全停用 rAF 與監聽器
-    let hostEl = null;
-    let shadowRoot = null;
-    let ui = null;
-    let videoEl = null;
-    let rafId = null;
-    let videoObserver = null;
-    let videoObserverTimer = null;
+    let hostEl: HTMLDivElement | null = null;
+    let shadowRoot: ShadowRoot | null = null;
+    let ui: OverlayUiRefs | null = null;
+    let videoEl: HTMLVideoElement | null = null;
+    let rafId: number | null = null;
+    let videoObserver: MutationObserver | null = null;
+    let videoObserverTimer: number | null = null;
     // 僅在 EQ 啟用期間獨立監測 <video> 替換／離樹，確保面板收合停止 rAF 後仍能即時清除過期 EQ 徽章與增益
-    let eqVideoObserver = null;
+    let eqVideoObserver: MutationObserver | null = null;
     let statusMessage = '';
     let routeGeneration = 0;
 
-    let cachedSheet = null;
-    function applyStyles(root) {
+    let cachedSheet: CSSStyleSheet | null = null;
+    function applyStyles(root: ShadowRoot): void {
       try {
         if (!cachedSheet) {
           cachedSheet = new CSSStyleSheet();
@@ -206,7 +285,7 @@
       }
     }
 
-    function setStatus(message, tone = 'neutral') {
+    function setStatus(message: string, tone: 'neutral' | 'ok' | 'error' = 'neutral'): void {
       statusMessage = message || '';
       if (!ui) return;
       ui.status.hidden = !statusMessage;
@@ -216,13 +295,13 @@
       else if (tone === 'ok') ui.status.classList.add('is-ok');
     }
 
-    async function persistPrefs() {
+    async function persistPrefs(): Promise<void> {
       await storageSet(PREFS_STORAGE_KEY, prefs);
     }
 
-    async function persistDoc() {
+    async function persistDoc(): Promise<boolean> {
       // 雙重確認影片識別碼與文件相符，避免任何非同步競態將舊影片資料寫入新影片鍵名
-      if (!canPersistDoc(currentVid, currentDoc)) return false;
+      if (!canPersistDoc(currentVid, currentDoc) || !currentVid) return false;
       const startGen = routeGeneration;
       const ok = await storageSet(formatStorageKey(currentVid), currentDoc);
       if (!ok && routeGeneration === startGen) {
@@ -231,26 +310,26 @@
       return ok;
     }
 
-    function getVideoTimeMs() {
+    function getVideoTimeMs(): number {
       if (!videoEl || !Number.isFinite(videoEl.currentTime)) return 0;
       return Math.max(0, Math.round(videoEl.currentTime * 1000));
     }
 
-    function seekVideoMs(ms) {
+    function seekVideoMs(ms: number): void {
       if (!videoEl || !Number.isFinite(ms)) return;
       const targetSec = Math.max(0, ms / 1000);
       const maxSec = Number.isFinite(videoEl.duration) ? videoEl.duration : targetSec;
       videoEl.currentTime = Math.min(targetSec, maxSec);
     }
 
-    function stopRaf() {
+    function stopRaf(): void {
       if (rafId !== null) {
         cancelAnimationFrame(rafId);
         rafId = null;
       }
     }
 
-    function startRafIfNeeded() {
+    function startRafIfNeeded(): void {
       stopRaf();
       if (!currentVid || !currentDoc || !ui || prefs.collapsed || !videoEl) return;
       if (videoEl.paused || videoEl.ended) return;
@@ -296,14 +375,14 @@
     };
     const onVideoRateChange = () => renderFrame(getVideoTimeMs());
 
-    function stopEqVideoObserver() {
+    function stopEqVideoObserver(): void {
       if (eqVideoObserver) {
         eqVideoObserver.disconnect();
         eqVideoObserver = null;
       }
     }
 
-    function syncEqVideoObserver() {
+    function syncEqVideoObserver(): void {
       if (eqMode === 'bypass' || !videoEl || !currentVid || !currentDoc || !document.body) {
         stopEqVideoObserver();
         return;
@@ -314,7 +393,7 @@
           stopEqVideoObserver();
           return;
         }
-        const candidate = document.querySelector('video.html5-main-video');
+        const candidate = document.querySelector<HTMLVideoElement>('video.html5-main-video');
         if (!videoEl.isConnected || (candidate && candidate !== videoEl)) {
           unbindVideo();
           watchForVideo();
@@ -323,7 +402,7 @@
       eqVideoObserver.observe(document.body, { childList: true, subtree: true });
     }
 
-    function unbindVideo() {
+    function unbindVideo(): void {
       stopRaf();
       stopEqVideoObserver();
       if (videoObserver) {
@@ -351,7 +430,7 @@
       }
     }
 
-    function bindVideoElement(el) {
+    function bindVideoElement(el: HTMLVideoElement | null): void {
       if (!el || el === videoEl) return;
       unbindVideo();
       videoEl = el;
@@ -368,8 +447,8 @@
       startRafIfNeeded();
     }
 
-    function watchForVideo() {
-      const existing = document.querySelector('video.html5-main-video');
+    function watchForVideo(): void {
+      const existing = document.querySelector<HTMLVideoElement>('video.html5-main-video');
       if (existing) {
         bindVideoElement(existing);
         return;
@@ -377,7 +456,7 @@
       if (videoObserver || !document.body) return;
       // 僅在尚未找到原生播放器時短暫觀察 DOM，找到或逾時即中斷避免常駐耗電
       videoObserver = new MutationObserver(() => {
-        const candidate = document.querySelector('video.html5-main-video');
+        const candidate = document.querySelector<HTMLVideoElement>('video.html5-main-video');
         if (candidate) {
           if (videoObserver) {
             videoObserver.disconnect();
@@ -403,18 +482,23 @@
       }, VIDEO_BIND_TIMEOUT_MS);
     }
 
-    function startPeek() {
+    function startPeek(): void {
       if (!prefs.blindEnabled || !ui) return;
       peeking = true;
       ui.blindVeil.classList.add('is-peeking');
     }
 
-    function endPeek() {
+    function endPeek(): void {
       peeking = false;
       if (ui) ui.blindVeil.classList.remove('is-peeking');
     }
 
-    function renderGrid(claveDir, claveType, phraseBeats, activeStep) {
+    function renderGrid(
+      claveDir: ClaveDirection,
+      claveType: ClaveType,
+      phraseBeats: 4 | 8,
+      activeStep: number,
+    ): void {
       if (!ui) return;
       const sig = `${prefs.filter}|${claveType}|${claveDir}|${phraseBeats}`;
       if (sig !== lastGridSignature) {
@@ -448,7 +532,7 @@
       }
     }
 
-    function renderActiveNotes(timeMs) {
+    function renderActiveNotes(timeMs: number): void {
       if (!ui) return;
       const matches = resolveActiveNotes(currentDoc, timeMs);
       // 不同圖層允許重複的 note.id，改用含 layerId 的簽章以免跨層切換時跳過重繪
@@ -467,10 +551,16 @@
       ui.noteText.textContent = `[${TAG_LABELS[top.tag] || top.tag}] ${top.text}`;
     }
 
-    function renderNotesList() {
+    function renderNotesList(): void {
       if (!ui || !currentDoc) return;
       ui.notesList.textContent = '';
-      const allNotes = [];
+      const allNotes: Array<{
+        startMs: number;
+        tag: NoteTag;
+        text: string;
+        author: string;
+        role: 'teacher' | 'student';
+      }> = [];
       for (const layer of currentDoc.layers || []) {
         for (const note of layer.notes || []) {
           allNotes.push({
@@ -504,8 +594,8 @@
       }
     }
 
-    function renderControls() {
-      if (!ui || !currentDoc) return;
+    function renderControls(): void {
+      if (!ui || !currentDoc || !hostEl || !shadowRoot) return;
       hostEl.dataset.dock = prefs.dockPosition;
 
       ui.badgeBtn.hidden = !prefs.collapsed;
@@ -559,7 +649,7 @@
       renderNotesList();
     }
 
-    function renderFrame(timeMs) {
+    function renderFrame(timeMs: number): void {
       if (!ui || !currentDoc) return;
       const rate = videoEl && Number.isFinite(videoEl.playbackRate) ? videoEl.playbackRate : 1;
       const pos = evaluateBeatPosition(currentDoc, timeMs);
@@ -598,7 +688,7 @@
       renderActiveNotes(timeMs);
     }
 
-    function handleTapDownbeat() {
+    function handleTapDownbeat(): void {
       if (!currentDoc || !currentVid) return;
       if (!videoEl) {
         setStatus('尚未偵測到影片播放器，無法打點。', 'error');
@@ -610,7 +700,7 @@
         setStatus(`節拍錨點已達上限（${MAX_ANCHORS} 個），請先撤銷或清空部分錨點再新增。`, 'error');
         return;
       }
-      currentDoc.anchors = result.anchors;
+      currentDoc.anchors = result.anchors as BeatAnchor[];
       docCorruptWarning = '';
       lastGridSignature = '';
       renderControls();
@@ -619,7 +709,7 @@
       setStatus(`已在 ${formatTimeMs(result.ms, true)} 記下第 1 拍（Clave ${result.clave}）。`, 'ok');
     }
 
-    function handleTapBridgeFour() {
+    function handleTapBridgeFour(): void {
       if (!currentDoc || !currentVid) return;
       if (!videoEl) {
         setStatus('尚未偵測到影片播放器，無法打點。', 'error');
@@ -630,7 +720,7 @@
         setStatus(`節拍錨點已達上限（${MAX_ANCHORS} 個），請先撤銷或清空部分錨點再新增。`, 'error');
         return;
       }
-      currentDoc.anchors = result.anchors;
+      currentDoc.anchors = result.anchors as BeatAnchor[];
       docCorruptWarning = '';
       lastGridSignature = '';
       renderControls();
@@ -644,7 +734,7 @@
       );
     }
 
-    function handleUndoAnchor() {
+    function handleUndoAnchor(): void {
       if (!currentDoc || !currentVid || !currentDoc.anchors.length) return;
       currentDoc.anchors = currentDoc.anchors.slice(0, -1);
       lastGridSignature = '';
@@ -654,7 +744,7 @@
       setStatus('已撤銷最後一個錨點。');
     }
 
-    function handleClearAnchors() {
+    function handleClearAnchors(): void {
       if (!currentDoc || !currentVid || !currentDoc.anchors.length) return;
       if (!clearArmed) {
         clearArmed = true;
@@ -678,7 +768,7 @@
       setStatus('已清空本曲節拍錨點（筆記圖層仍完整保留）。');
     }
 
-    async function handleImportShare() {
+    async function handleImportShare(): Promise<void> {
       if (!currentDoc || !currentVid || !ui) return;
       const startGen = routeGeneration;
       const startVid = currentVid;
@@ -723,7 +813,7 @@
       }
     }
 
-    async function handleExportShare() {
+    async function handleExportShare(): Promise<void> {
       if (!currentDoc || !currentVid || !ui) return;
       const startGen = routeGeneration;
       const startVid = currentVid;
@@ -770,7 +860,7 @@
       }
     }
 
-    async function handleSelectEqMode(nextMode) {
+    async function handleSelectEqMode(nextMode: EqMode): Promise<void> {
       if (!currentDoc || !currentVid) return;
       const startGen = routeGeneration;
       const startVid = currentVid;
@@ -800,7 +890,7 @@
       }
     }
 
-    function setCollapsed(nextCollapsed) {
+    function setCollapsed(nextCollapsed: boolean): void {
       prefs.collapsed = Boolean(nextCollapsed);
       endPeek();
       if (prefs.collapsed) {
@@ -813,15 +903,15 @@
       void persistPrefs();
     }
 
-    function cycleDock() {
-      const order = ['bottom-right', 'bottom-left', 'top-right'];
+    function cycleDock(): void {
+      const order: DockPosition[] = ['bottom-right', 'bottom-left', 'top-right'];
       const idx = order.indexOf(prefs.dockPosition);
       prefs.dockPosition = order[(idx + 1) % order.length];
       renderControls();
       void persistPrefs();
     }
 
-    function mountUi() {
+    function mountUi(): void {
       if (hostEl) return;
       hostEl = document.createElement('div');
       hostEl.id = HOST_TAG_ID;
@@ -896,7 +986,7 @@
         onClick: () => setCollapsed(true),
       });
 
-      const filterDefs = [
+      const filterDefs: Array<[FilterMode, string]> = [
         ['1-5', '1 & 5'],
         ['conga', 'Conga'],
         ['son-clave', 'Son'],
@@ -966,11 +1056,11 @@
       const substatus = h('div', { className: 'cp-substatus', textContent: '' });
 
       const beatGrid = h('div', { className: 'cp-beat-grid', role: 'list', 'aria-label': '16 格半拍重音' });
-      const cells = [];
+      const cells: BeatCellEl[] = [];
       for (let i = 0; i < 16; i++) {
         const label = h('span', { className: 'cp-cell-label', textContent: STEP_LABELS[i] });
         const symbol = h('span', { className: 'cp-cell-symbol', textContent: '' });
-        const cell = h('div', { className: 'cp-cell', role: 'listitem' }, label, symbol);
+        const cell = h('div', { className: 'cp-cell', role: 'listitem' }, label, symbol) as BeatCellEl;
         cell.label = label;
         cell.symbol = symbol;
         cells.push(cell);
@@ -993,13 +1083,15 @@
           onPointercancel: endPeek,
           onPointerleave: endPeek,
           onKeydown: (ev) => {
-            if (ev.key === ' ' || ev.key === 'Enter') {
-              ev.preventDefault();
+            const kev = ev as KeyboardEvent;
+            if (kev.key === ' ' || kev.key === 'Enter') {
+              kev.preventDefault();
               startPeek();
             }
           },
           onKeyup: (ev) => {
-            if (ev.key === ' ' || ev.key === 'Enter') endPeek();
+            const kev = ev as KeyboardEvent;
+            if (kev.key === ' ' || kev.key === 'Enter') endPeek();
           },
         },
         h('span', { className: 'cp-blind-title', textContent: '盲聽模式進行中' }),
@@ -1246,7 +1338,7 @@
       };
     }
 
-    function unmountUi() {
+    function unmountUi(): void {
       // 遞增世代以中止 pagehide 等直接卸載時仍在飛行中的 loadDocForVideo()
       routeGeneration += 1;
       pendingVid = null;
@@ -1274,23 +1366,26 @@
       lastActiveNoteSignature = '';
     }
 
-    async function loadDocForVideo(vid) {
+    async function loadDocForVideo(vid: string): Promise<{ doc: BeatMapDocument; warning: string }> {
       const stored = await storageGet(formatStorageKey(vid));
       if (!stored) {
-        return { doc: createBlankOverlayDoc(vid, sanitizeVideoTitle(document.title, vid)), warning: '' };
+        return {
+          doc: createBlankOverlayDoc(vid, sanitizeVideoTitle(document.title, vid)) as BeatMapDocument,
+          warning: '',
+        };
       }
       try {
         return { doc: validateDocument(stored), warning: '' };
       } catch {
         // 不刪除損毀資料，只提醒使用者並改用記憶體空白文件避免崩潰
         return {
-          doc: createBlankOverlayDoc(vid, sanitizeVideoTitle(document.title, vid)),
+          doc: createBlankOverlayDoc(vid, sanitizeVideoTitle(document.title, vid)) as BeatMapDocument,
           warning: '本機儲存資料格式異常，已保留原資料並暫時使用空白底圖。',
         };
       }
     }
 
-    async function handleRouteChange() {
+    async function handleRouteChange(): Promise<void> {
       const nextVid = extractWatchVideoId(window.location.href);
       if (!nextVid) {
         unmountUi();
@@ -1359,7 +1454,7 @@
     }
 
     // 鍵盤快捷鍵：只在面板展開、未聚焦輸入框時攔截 T / 4 / P / E，收合時完全還給 YouTube 原生操作
-    const onGlobalKeyDown = (ev) => {
+    const onGlobalKeyDown = (ev: KeyboardEvent): void => {
       if (!currentVid || !currentDoc || !ui || prefs.collapsed) return;
       if (typeof ev.key !== 'string') return;
       // 忽略 Shift+按鍵（避免搶走 YouTube 的 Shift+P 等組合鍵）與輸入法組字中按鍵；Caps Lock 不影響 shiftKey
@@ -1386,7 +1481,7 @@
       }
     };
 
-    const onGlobalKeyUp = (ev) => {
+    const onGlobalKeyUp = (ev: KeyboardEvent): void => {
       if (typeof ev.key !== 'string') return;
       if (ev.key.toLowerCase() === 'p') endPeek();
     };

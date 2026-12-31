@@ -1,7 +1,7 @@
-/* 檔案用途：週課表講義頁互動控制器（學生清單／本機打勾、老師組表／排序、#m= 與本機共筆匯入、#set= 壓縮分享與 JSON 備援）。所在層：Web 控制器。主要關聯：handout.html、src/setlist-codec.js、src/share-codec.js、src/beat-engine.js、src/storage.js、src/songs.js。 */
+/* 檔案用途：週課表講義頁互動控制器（學生清單／本機打勾、老師組表／排序、#m= 與本機共筆匯入、#set= 壓縮分享與 JSON 備援）。所在層：Web 控制器。主要關聯：handout.html、src/setlist-codec.ts、src/share-codec.ts、src/beat-engine.ts、src/storage.ts、src/songs.ts。 */
 
 import { parseYouTubeId } from './beat-engine.js';
-import { decodeSharePayload, encodeSharePayload, validateDocument } from './share-codec.js';
+import { decodeSharePayload, encodeSharePayload, validateDocument, type BeatMapDocument } from './share-codec.js';
 import {
   ALLOWED_FOCUS,
   DEFAULT_FOCUS,
@@ -13,6 +13,9 @@ import {
   encodeSetlistPayload,
   parseSafeHttpsUrl,
   validateSetlist,
+  type SetlistFocus,
+  type SetlistTrack,
+  type SetlistV1,
 } from './setlist-codec.js';
 import { listSavedKeys, loadDocument } from './storage.js';
 import { PRESET_SONGS } from './songs.js';
@@ -21,7 +24,7 @@ const DONE_STORAGE_PREFIX = 'clavepad-handout-done-v1:';
 const SHARE_TOKEN_RE = /^(?:z1|j1)\.[A-Za-z0-9_-]+$/;
 
 /** 重音濾鏡標籤：同時搭配形狀符號與文字，避免只靠顏色辨識 */
-const FOCUS_META = {
+const FOCUS_META: Readonly<Record<SetlistFocus, { label: string; badgeClass: string }>> = {
   '1-5': { label: '◆ 只看 1 & 5', badgeClass: 'badge-focus-1-5' },
   conga: { label: '● Conga Tumbao', badgeClass: 'badge-focus-conga' },
   'son-clave': { label: '▌ Son Clave', badgeClass: 'badge-focus-son-clave' },
@@ -29,7 +32,7 @@ const FOCUS_META = {
   all: { label: '◈ 全 8 拍層次', badgeClass: 'badge-focus-all' },
 };
 
-const RATE_OPTIONS = [
+const RATE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: '', label: '不指定速度' },
   { value: '0.5', label: '0.5×（極慢拆拍）' },
   { value: '0.65', label: '0.65×' },
@@ -40,22 +43,38 @@ const RATE_OPTIONS = [
   { value: '1.25', label: '1.25×（進階）' },
 ];
 
-/** @template {HTMLElement} T @param {string} id @returns {T} */
-const $ = (id) => /** @type {T} */ (document.getElementById(id));
+type MoveDirection = 'up' | 'down';
+
+interface HandoutState {
+  activeMode: 'student' | 'builder';
+  isSample: boolean;
+  viewSetlist: SetlistV1 | null;
+  viewStorageKey: string;
+  doneIds: Set<string>;
+  draft: SetlistV1;
+  nextTrackSeq: number;
+  encodeTimer: number;
+  encodeSeq: number;
+  lastEncodedUrl: string;
+  lastEncodedFits: boolean;
+}
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string): T =>
+  document.getElementById(id) as T;
 
 const els = {
   status: $('handout-status'),
   modeBadge: $('handout-mode-badge'),
-  tabStudent: /** @type {HTMLButtonElement} */ ($('tab-student')),
-  tabBuilder: /** @type {HTMLButtonElement} */ ($('tab-builder')),
+  tabStudent: $<HTMLButtonElement>('tab-student'),
+  tabBuilder: $<HTMLButtonElement>('tab-builder'),
   panelStudent: $('panel-student'),
   panelBuilder: $('panel-builder'),
 
   sampleBanner: $('sample-preview-banner'),
-  bannerOpenBuilderBtn: /** @type {HTMLButtonElement} */ ($('banner-open-builder-btn')),
+  bannerOpenBuilderBtn: $<HTMLButtonElement>('banner-open-builder-btn'),
   decodeErrorBanner: $('decode-error-banner'),
   decodeErrorText: $('decode-error-text'),
-  errorOpenBuilderBtn: /** @type {HTMLButtonElement} */ ($('error-open-builder-btn')),
+  errorOpenBuilderBtn: $<HTMLButtonElement>('error-open-builder-btn'),
 
   studentHero: $('student-hero-card'),
   viewDateBadge: $('view-date-badge'),
@@ -66,45 +85,45 @@ const els = {
   viewDemoBox: $('view-demo-box'),
   viewDemoNote: $('view-demo-note'),
   viewDemoLinkRow: $('view-demo-link-row'),
-  viewDemoLink: /** @type {HTMLAnchorElement} */ ($('view-demo-link')),
+  viewDemoLink: $<HTMLAnchorElement>('view-demo-link'),
   viewDemoHost: $('view-demo-host'),
-  viewProgress: /** @type {HTMLProgressElement} */ ($('view-progress')),
+  viewProgress: $<HTMLProgressElement>('view-progress'),
   viewProgressText: $('view-progress-text'),
   studentTrackList: $('student-track-list'),
   studentFooterActions: $('student-footer-actions'),
-  cloneToBuilderBtn: /** @type {HTMLButtonElement} */ ($('clone-to-builder-btn')),
-  resetProgressBtn: /** @type {HTMLButtonElement} */ ($('reset-progress-btn')),
+  cloneToBuilderBtn: $<HTMLButtonElement>('clone-to-builder-btn'),
+  resetProgressBtn: $<HTMLButtonElement>('reset-progress-btn'),
 
   builderErrorBanner: $('builder-error-banner'),
   builderErrorText: $('builder-error-text'),
-  bTitle: /** @type {HTMLInputElement} */ ($('b-title')),
-  bTeacher: /** @type {HTMLInputElement} */ ($('b-teacher')),
-  bDate: /** @type {HTMLInputElement} */ ($('b-date')),
-  bSummary: /** @type {HTMLTextAreaElement} */ ($('b-summary')),
-  bDemoUrl: /** @type {HTMLInputElement} */ ($('b-demo-url')),
-  bDemoNote: /** @type {HTMLTextAreaElement} */ ($('b-demo-note')),
+  bTitle: $<HTMLInputElement>('b-title'),
+  bTeacher: $<HTMLInputElement>('b-teacher'),
+  bDate: $<HTMLInputElement>('b-date'),
+  bSummary: $<HTMLTextAreaElement>('b-summary'),
+  bDemoUrl: $<HTMLInputElement>('b-demo-url'),
+  bDemoNote: $<HTMLTextAreaElement>('b-demo-note'),
 
-  builderAddForm: /** @type {HTMLFormElement} */ ($('builder-add-form')),
-  bAddInput: /** @type {HTMLInputElement} */ ($('b-add-input')),
-  bEmbedToken: /** @type {HTMLInputElement} */ ($('b-embed-token')),
+  builderAddForm: $<HTMLFormElement>('builder-add-form'),
+  bAddInput: $<HTMLInputElement>('b-add-input'),
+  bEmbedToken: $<HTMLInputElement>('b-embed-token'),
   builderCountBadge: $('builder-count-badge'),
-  refreshSavedBtn: /** @type {HTMLButtonElement} */ ($('refresh-saved-btn')),
+  refreshSavedBtn: $<HTMLButtonElement>('refresh-saved-btn'),
   savedSongsList: $('saved-songs-list'),
   builderTrackList: $('builder-track-list'),
 
   builderCharCount: $('builder-char-count'),
   builderFitBadge: $('builder-fit-badge'),
-  builderUrlOutput: /** @type {HTMLTextAreaElement} */ ($('builder-url-output')),
-  copySetlistUrlBtn: /** @type {HTMLButtonElement} */ ($('copy-setlist-url-btn')),
-  previewStudentBtn: /** @type {HTMLButtonElement} */ ($('preview-student-btn')),
-  exportJsonBtn: /** @type {HTMLButtonElement} */ ($('export-json-btn')),
-  importJsonInput: /** @type {HTMLInputElement} */ ($('import-json-input')),
-  importHashInput: /** @type {HTMLTextAreaElement} */ ($('import-hash-input')),
-  importHashBtn: /** @type {HTMLButtonElement} */ ($('import-hash-btn')),
+  builderUrlOutput: $<HTMLTextAreaElement>('builder-url-output'),
+  copySetlistUrlBtn: $<HTMLButtonElement>('copy-setlist-url-btn'),
+  previewStudentBtn: $<HTMLButtonElement>('preview-student-btn'),
+  exportJsonBtn: $<HTMLButtonElement>('export-json-btn'),
+  importJsonInput: $<HTMLInputElement>('import-json-input'),
+  importHashInput: $<HTMLTextAreaElement>('import-hash-input'),
+  importHashBtn: $<HTMLButtonElement>('import-hash-btn'),
 };
 
 /** FNV-1a 32-bit 雜湊，用來把不同課表的本機勾選鍵縮短且避免碰撞 */
-function hashString(str) {
+function hashString(str: string): string {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) {
     h ^= str.charCodeAt(i);
@@ -114,14 +133,14 @@ function hashString(str) {
 }
 
 /** 建立尚未帶 #set= 時顯示的示範週課表，直接沿用 PRESET_SONGS 降低維護成本 */
-function buildSampleSetlist() {
+function buildSampleSetlist(): SetlistV1 {
   const tips = [
     '先開「只看 1 & 5」建立身體脈動，再切到「Conga Tumbao」聽 4/4& 與 8/8& 雙擊。',
     '與上一首同名不同編曲，練習在人聲進來後仍守住 2-3 Son Clave。',
     '流行混音較滿，先降速到 0.75×，配合盲聽遮罩猜第 1 拍。',
     '若所在地區無法嵌入 YouTube，可改點「在 YouTube 觀看」或於 ClavePad 切換本機音檔。',
   ];
-  const focuses = /** @type {const} */ (['1-5', 'conga', 'son-clave', 'all']);
+  const focuses = ['1-5', 'conga', 'son-clave', 'all'] as const;
   const rates = [0.75, 0.75, 0.85, 1];
 
   return {
@@ -144,18 +163,15 @@ function buildSampleSetlist() {
 }
 
 /** 狀態集中管理，避免 DOM 成為唯一真相來源 */
-const state = {
-  activeMode: /** @type {'student'|'builder'} */ ('student'),
+const state: HandoutState = {
+  activeMode: 'student',
   isSample: false,
-  /** @type {import('./setlist-codec.js').SetlistV1 | null} */
   viewSetlist: null,
-  /** 用於隔離不同課表的 localStorage 打勾鍵 */
+  // 用於隔離不同課表的 localStorage 打勾鍵
   viewStorageKey: `${DONE_STORAGE_PREFIX}sample`,
-  /** @type {Set<string>} */
-  doneIds: new Set(),
-  /** @type {import('./setlist-codec.js').SetlistV1} */
+  doneIds: new Set<string>(),
   draft: buildSampleSetlist(),
-  /** 記錄已使用流水號以確保新增曲目 ID 穩定不衝突 */
+  // 記錄已使用流水號以確保新增曲目 ID 穩定不衝突
   nextTrackSeq: 10,
   encodeTimer: 0,
   encodeSeq: 0,
@@ -163,11 +179,11 @@ const state = {
   lastEncodedFits: true,
 };
 
-function say(msg) {
+function say(msg: string): void {
   els.status.textContent = msg;
 }
 
-function showBuilderError(msg) {
+function showBuilderError(msg: string): void {
   if (!msg) {
     els.builderErrorBanner.hidden = true;
     els.builderErrorText.textContent = '';
@@ -178,19 +194,19 @@ function showBuilderError(msg) {
 }
 
 /** 從本機儲存讀取當前課表的完成勾選集合 */
-function loadDoneSet(storageKey) {
+function loadDoneSet(storageKey: string): Set<string> {
   try {
     const raw = localStorage.getItem(storageKey);
     if (!raw) return new Set();
-    const parsed = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return new Set();
-    return new Set(parsed.filter((item) => typeof item === 'string'));
+    return new Set(parsed.filter((item): item is string => typeof item === 'string'));
   } catch {
     return new Set();
   }
 }
 
-function saveDoneSet(storageKey, doneSet) {
+function saveDoneSet(storageKey: string, doneSet: Set<string>): void {
   try {
     localStorage.setItem(storageKey, JSON.stringify(Array.from(doneSet)));
   } catch {
@@ -199,7 +215,7 @@ function saveDoneSet(storageKey, doneSet) {
 }
 
 /** 產生回到 ClavePad 主播放器的安全連結 */
-function buildClavePadHref(track) {
+function buildClavePadHref(track: SetlistTrack): string {
   if (typeof track.shareToken === 'string' && SHARE_TOKEN_RE.test(track.shareToken)) {
     return `./index.html#m=${track.shareToken}`;
   }
@@ -208,7 +224,7 @@ function buildClavePadHref(track) {
 }
 
 /** 產生安全的 YouTube 外部觀看連結（經 HTTPS 白名單檢查） */
-function buildSafeYouTubeHref(vid) {
+function buildSafeYouTubeHref(vid: string): string | null {
   const safeVid = parseYouTubeId(vid);
   if (!safeVid) return null;
   return parseSafeHttpsUrl(`https://www.youtube.com/watch?v=${encodeURIComponent(safeVid)}`);
@@ -216,7 +232,7 @@ function buildSafeYouTubeHref(vid) {
 
 /* ---------------- Tab 切換與鍵盤 roving tabindex ---------------- */
 
-function switchMode(mode, { moveFocus = false } = {}) {
+function switchMode(mode: 'student' | 'builder', { moveFocus = false } = {}): void {
   state.activeMode = mode;
   const isStudent = mode === 'student';
 
@@ -243,7 +259,7 @@ function switchMode(mode, { moveFocus = false } = {}) {
 
 /* ---------------- 學生講義檢視渲染（全面使用 textContent） ---------------- */
 
-function updateProgressUi() {
+function updateProgressUi(): void {
   const total = state.viewSetlist ? state.viewSetlist.tracks.length : 0;
   let done = 0;
   if (state.viewSetlist) {
@@ -256,7 +272,7 @@ function updateProgressUi() {
   els.viewProgressText.textContent = `已完成 ${done} / ${total} 首`;
 }
 
-function renderStudentView() {
+function renderStudentView(): void {
   els.sampleBanner.hidden = !state.isSample;
 
   if (!state.viewSetlist) {
@@ -440,7 +456,7 @@ function renderStudentView() {
 
 /* ---------------- 老師組表模式 ---------------- */
 
-function syncBuilderInputsFromDraft() {
+function syncBuilderInputsFromDraft(): void {
   els.bTitle.value = state.draft.title;
   els.bTeacher.value = state.draft.teacher;
   els.bDate.value = state.draft.dateLabel;
@@ -451,7 +467,7 @@ function syncBuilderInputsFromDraft() {
   els.bTitle.removeAttribute('aria-invalid');
 }
 
-function readDraftMetaFromInputs() {
+function readDraftMetaFromInputs(): void {
   state.draft.title = els.bTitle.value;
   state.draft.teacher = els.bTeacher.value;
   state.draft.dateLabel = els.bDate.value;
@@ -462,13 +478,13 @@ function readDraftMetaFromInputs() {
   else delete state.draft.demoUrl;
 }
 
-function clearValidationMarks() {
+function clearValidationMarks(): void {
   els.bTitle.removeAttribute('aria-invalid');
   els.bDemoUrl.removeAttribute('aria-invalid');
   els.bAddInput.removeAttribute('aria-invalid');
 }
 
-function renderBuilderTracks(focusTarget = null) {
+function renderBuilderTracks(focusTarget: { id: string; dir: MoveDirection } | null = null): void {
   const tracks = state.draft.tracks;
   els.builderCountBadge.textContent = `${tracks.length} / ${MAX_SETLIST_TRACKS} 首`;
 
@@ -480,8 +496,8 @@ function renderBuilderTracks(focusTarget = null) {
     return;
   }
 
-  /** @type {HTMLButtonElement | null} */
-  let buttonToFocus = null;
+  // 記錄各列移動按鈕索引，避免 closure 內賦值導致 TS 窄化失效
+  const focusCandidates: Array<{ id: string; upBtn: HTMLButtonElement; downBtn: HTMLButtonElement }> = [];
 
   const cards = tracks.map((track, idx) => {
     const card = document.createElement('div');
@@ -536,10 +552,7 @@ function renderBuilderTracks(focusTarget = null) {
       say(`已移除「${track.title}」。`);
     });
 
-    if (focusTarget && focusTarget.id === track.id) {
-      if (focusTarget.dir === 'up') buttonToFocus = upBtn.disabled ? downBtn : upBtn;
-      else buttonToFocus = downBtn.disabled ? upBtn : downBtn;
-    }
+    focusCandidates.push({ id: track.id, upBtn, downBtn });
 
     controls.append(upBtn, downBtn, delBtn);
     head.append(meta, controls);
@@ -582,7 +595,8 @@ function renderBuilderTracks(focusTarget = null) {
       focusSelect.appendChild(opt);
     }
     focusSelect.addEventListener('change', () => {
-      track.focus = /** @type {any} */ (focusSelect.value);
+      const next = focusSelect.value as SetlistFocus;
+      track.focus = ALLOWED_FOCUS.includes(next) ? next : DEFAULT_FOCUS;
       scheduleEncodeDraft(0);
     });
     focusField.append(focusLabel, focusSelect);
@@ -656,10 +670,18 @@ function renderBuilderTracks(focusTarget = null) {
 
   els.builderTrackList.replaceChildren(...cards);
   // 重排後把焦點送回剛移動那首歌的控制按鈕，讓鍵盤使用者不會跳回頁首
-  if (buttonToFocus) buttonToFocus.focus();
+  if (focusTarget) {
+    const target = focusCandidates.find((item) => item.id === focusTarget.id);
+    if (target) {
+      const btn = focusTarget.dir === 'up'
+        ? (target.upBtn.disabled ? target.downBtn : target.upBtn)
+        : (target.downBtn.disabled ? target.upBtn : target.downBtn);
+      btn.focus();
+    }
+  }
 }
 
-function moveTrack(fromIdx, toIdx, dir) {
+function moveTrack(fromIdx: number, toIdx: number, dir: MoveDirection): void {
   const tracks = state.draft.tracks;
   if (toIdx < 0 || toIdx >= tracks.length || fromIdx === toIdx) return;
   const [moved] = tracks.splice(fromIdx, 1);
@@ -669,16 +691,16 @@ function moveTrack(fromIdx, toIdx, dir) {
   say(`已將「${moved.title}」移至第 ${toIdx + 1} 首。`);
 }
 
-function buildShareBaseUrl() {
+function buildShareBaseUrl(): string {
   return `${window.location.origin}${window.location.pathname}`;
 }
 
-function cancelScheduledEncode() {
+function cancelScheduledEncode(): void {
   clearTimeout(state.encodeTimer);
   state.encodeTimer = 0;
 }
 
-function scheduleEncodeDraft(delayMs = 180) {
+function scheduleEncodeDraft(delayMs = 180): void {
   cancelScheduledEncode();
   state.encodeTimer = window.setTimeout(() => {
     state.encodeTimer = 0;
@@ -688,9 +710,9 @@ function scheduleEncodeDraft(delayMs = 180) {
 
 /**
  * 立即驗證並重新編碼目前草稿網址。
- * @returns {Promise<string | null>} 本次編碼完成且仍為最新 seq 時回傳完整網址；失敗或被新編碼取代則回傳 null
+ * 本次編碼完成且仍為最新 seq 時回傳完整網址；失敗或被新編碼取代則回傳 null。
  */
-async function refreshEncodedUrl() {
+async function refreshEncodedUrl(): Promise<string | null> {
   const seq = ++state.encodeSeq;
   clearValidationMarks();
   readDraftMetaFromInputs();
@@ -727,7 +749,7 @@ async function refreshEncodedUrl() {
 }
 
 /** 從輸入文字擷取裸 token（供 #m= 連結與裸 z1./j1. 支援） */
-function extractRawShareToken(input) {
+function extractRawShareToken(input: string): string {
   let token = input.trim();
   const hashIdx = token.indexOf('#');
   if (hashIdx >= 0) token = token.slice(hashIdx + 1);
@@ -739,7 +761,7 @@ function extractRawShareToken(input) {
   return token;
 }
 
-async function addTrackFromSourceInput(rawInput) {
+async function addTrackFromSourceInput(rawInput: string): Promise<void> {
   if (state.draft.tracks.length >= MAX_SETLIST_TRACKS) {
     els.bAddInput.setAttribute('aria-invalid', 'true');
     showBuilderError(`每份週課表最多 ${MAX_SETLIST_TRACKS} 首曲目，請先移除舊曲目再新增。`);
@@ -769,7 +791,7 @@ async function addTrackFromSourceInput(rawInput) {
         throw new Error('這份 #m= 共筆連結對應的是本機檔案或無效 YouTube ID，無法加入週課表。');
       }
       const rawToken = extractRawShareToken(trimmed);
-      const newTrack = {
+      const newTrack: SetlistTrack = {
         id: `tr-${++state.nextTrackSeq}-${Date.now().toString(36).slice(-3)}`,
         vid,
         title: doc.title || `YouTube 影片 ${vid}`,
@@ -809,7 +831,7 @@ async function addTrackFromSourceInput(rawInput) {
   }
 
   const preset = PRESET_SONGS.find((song) => song.vid === vid);
-  const newTrack = {
+  const newTrack: SetlistTrack = {
     id: `tr-${++state.nextTrackSeq}-${Date.now().toString(36).slice(-3)}`,
     vid,
     title: preset ? preset.title : `YouTube 影片 ${vid}`,
@@ -825,7 +847,7 @@ async function addTrackFromSourceInput(rawInput) {
   say(`已加入「${newTrack.title}」，可直接在下方調整標題與練習提示。`);
 }
 
-async function refreshSavedSongs() {
+async function refreshSavedSongs(): Promise<void> {
   const keys = await listSavedKeys();
   const ytKeys = keys.filter((key) => key.startsWith('yt:'));
 
@@ -837,12 +859,11 @@ async function refreshSavedSongs() {
     return;
   }
 
-  /** @type {HTMLButtonElement[]} */
-  const buttons = [];
+  const buttons: HTMLButtonElement[] = [];
   for (const key of ytKeys.slice(0, 20)) {
     const rawDoc = await loadDocument(key);
     if (!rawDoc) continue;
-    let validDoc;
+    let validDoc: BeatMapDocument;
     try {
       validDoc = validateDocument(rawDoc);
     } catch {
@@ -860,7 +881,7 @@ async function refreshSavedSongs() {
         showBuilderError(`每份週課表最多 ${MAX_SETLIST_TRACKS} 首曲目。`);
         return;
       }
-      const track = {
+      const track: SetlistTrack = {
         id: `tr-${++state.nextTrackSeq}-${Date.now().toString(36).slice(-3)}`,
         vid,
         title: validDoc.title,
@@ -906,7 +927,7 @@ async function refreshSavedSongs() {
 
 /* ---------------- 事件綁定 ---------------- */
 
-function bindEvents() {
+function bindEvents(): void {
   const tabs = [els.tabStudent, els.tabBuilder];
   for (const tab of tabs) {
     tab.addEventListener('click', () => {
@@ -1021,7 +1042,7 @@ function bindEvents() {
     els.importJsonInput.value = '';
     if (!file) return;
     try {
-      const parsed = JSON.parse(await file.text());
+      const parsed: unknown = JSON.parse(await file.text());
       const validated = validateSetlist(parsed);
       state.draft = structuredClone(validated);
       syncBuilderInputsFromDraft();
@@ -1052,7 +1073,7 @@ function bindEvents() {
 
 /* ---------------- 啟動入口 ---------------- */
 
-async function init() {
+async function init(): Promise<void> {
   bindEvents();
 
   const rawHash = window.location.hash;
