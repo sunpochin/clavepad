@@ -1,4 +1,83 @@
-/* 檔案用途：Chrome MV3 外掛的 Web Audio EQ 耳朵顯微鏡模組（24 dB/oct 雙階 Low-Pass / High-Pass 與 20ms 平滑 Bypass 切換），採零相對匯入以便單元測試與 dist-extension/ 共用。所在層：外掛音訊邏輯層。主要關聯：extension/content.js、extension/manifest.json、tests/extension-audio-eq.test.ts。 */
+/* 檔案用途：Chrome MV3 外掛的 Web Audio EQ 耳朵顯微鏡模組（24 dB/oct 雙階 Low-Pass / High-Pass 與 20ms 平滑 Bypass 切換），採零相對匯入以便單元測試與 dist-extension/ 共用。所在層：外掛音訊邏輯層。主要關聯：extension/content.ts、extension/manifest.json、tests/extension-audio-eq.test.ts。 */
+
+export type EqMode = 'bypass' | 'lowpass' | 'highpass';
+
+export interface EqPreset {
+  readonly id: EqMode;
+  readonly label: string;
+  readonly badgeSuffix: string;
+  readonly readout: string;
+  readonly title: string;
+}
+
+export interface EqSetModeResult {
+  ok: boolean;
+  mode: EqMode;
+  attached?: boolean;
+  stale?: boolean;
+  reason?: 'no-video' | 'unsupported' | 'context-closed' | 'context-suspended' | 'media-source-unavailable';
+  message?: string;
+}
+
+export interface AudioEqVideoLike {
+  id?: string;
+  mediaKeys?: unknown;
+  currentSrc?: string;
+  crossOrigin?: string | null;
+}
+
+interface AudioParamLike {
+  value: number;
+  cancelScheduledValues?(cancelTime: number): unknown;
+  setValueAtTime?(value: number, startTime: number): unknown;
+  linearRampToValueAtTime?(value: number, endTime: number): unknown;
+}
+
+interface AudioNodeLike {
+  connect(destination: unknown): unknown;
+}
+
+interface GainNodeLike extends AudioNodeLike {
+  gain: AudioParamLike;
+}
+
+interface BiquadFilterNodeLike extends AudioNodeLike {
+  type: string;
+  frequency: AudioParamLike;
+  Q: AudioParamLike;
+}
+
+interface AudioContextLike {
+  state: string;
+  currentTime: number;
+  destination: unknown;
+  resume?(): Promise<void>;
+  createMediaElementSource(mediaElement: AudioEqVideoLike): AudioNodeLike;
+  createGain(): GainNodeLike;
+  createBiquadFilter(): BiquadFilterNodeLike;
+}
+
+interface AudioEqChain {
+  source: AudioNodeLike;
+  dryGain: GainNodeLike;
+  lp1: BiquadFilterNodeLike;
+  lp2: BiquadFilterNodeLike;
+  lpGain: GainNodeLike;
+  hp1: BiquadFilterNodeLike;
+  hp2: BiquadFilterNodeLike;
+  hpGain: GainNodeLike;
+}
+
+export interface YouTubeAudioEqController {
+  getMode(): EqMode;
+  isAttached(videoEl: AudioEqVideoLike | null | undefined): boolean;
+  setMode(rawMode: unknown, videoEl: AudioEqVideoLike | null | undefined): Promise<EqSetModeResult>;
+  bypassVideo(videoEl: AudioEqVideoLike | null | undefined): void;
+  resetToBypass(): void;
+  resumeIfAttached(videoEl: AudioEqVideoLike | null | undefined): void;
+}
+
+type AudioContextCtorType = new () => AudioContextLike;
 
 export const LOWPASS_CUTOFF_HZ = 260;
 export const HIGHPASS_CUTOFF_HZ = 1800;
@@ -8,9 +87,9 @@ export const FILTER_Q = 20 * Math.log10(Math.SQRT1_2);
 // 20ms 線性交叉淡化可消除瞬間切斷波形產生的爆音（click/pop）
 export const CROSSFADE_SEC = 0.02;
 
-export const EQ_MODES = Object.freeze(['bypass', 'lowpass', 'highpass']);
+export const EQ_MODES: readonly EqMode[] = Object.freeze(['bypass', 'lowpass', 'highpass']);
 
-export const EQ_PRESETS = Object.freeze({
+export const EQ_PRESETS: Readonly<Record<EqMode, EqPreset>> = Object.freeze({
   bypass: Object.freeze({
     id: 'bypass',
     label: '原音',
@@ -36,22 +115,23 @@ export const EQ_PRESETS = Object.freeze({
 
 /**
  * 將未知模式值安全退回 bypass，避免外部或異常輸入卡死濾鏡狀態。
- * @param {unknown} mode
- * @returns {'bypass' | 'lowpass' | 'highpass'}
  */
-export function normalizeEqMode(mode) {
-  return EQ_MODES.includes(mode) ? mode : 'bypass';
+export function normalizeEqMode(mode: unknown): EqMode {
+  return EQ_MODES.includes(mode as EqMode) ? (mode as EqMode) : 'bypass';
 }
 
 /**
  * 依序循環切換 EQ 模式（原音 → 鼓 & Bass → 高頻打擊 → 原音）。
- * @param {unknown} mode
- * @returns {'bypass' | 'lowpass' | 'highpass'}
  */
-export function getNextEqMode(mode) {
+export function getNextEqMode(mode: unknown): EqMode {
   const normalized = normalizeEqMode(mode);
   const idx = EQ_MODES.indexOf(normalized);
   return EQ_MODES[(idx + 1) % EQ_MODES.length];
+}
+
+function defaultGetAudioContextCtor(): AudioContextCtorType | null {
+  const g = globalThis as typeof globalThis & { webkitAudioContext?: AudioContextCtorType };
+  return (g.AudioContext || g.webkitAudioContext || null) as AudioContextCtorType | null;
 }
 
 /**
@@ -62,23 +142,23 @@ export function getNextEqMode(mode) {
  * 2. 以 WeakMap 快取每個 `<video>` 的音訊節點鏈；同一個元素若重複建立會拋出 InvalidStateError。
  * 3. 切歌或卸載 UI 時絕不呼叫 audioCtx.close()，因為 Chrome 不允許把已綁定的 `<video>` 改接回新 AudioContext，
  *    關閉舊 context 會讓 YouTube SPA 重用的 `<video>` 在整場分頁生命週期內永久靜音。
- *
- * @param {{ getAudioContextCtor?: () => (new () => any) | null }} [options]
  */
-export function createYouTubeAudioEq(options = {}) {
+export function createYouTubeAudioEq(
+  options: { getAudioContextCtor?: () => AudioContextCtorType | null } = {},
+): YouTubeAudioEqController {
   const getAudioContextCtor =
     typeof options.getAudioContextCtor === 'function'
       ? options.getAudioContextCtor
-      : () => globalThis.AudioContext || globalThis.webkitAudioContext || null;
+      : defaultGetAudioContextCtor;
 
-  let audioCtx = null;
-  const chains = new WeakMap();
-  let currentMode = 'bypass';
-  let activeVideo = null;
+  let audioCtx: AudioContextLike | null = null;
+  const chains = new WeakMap<AudioEqVideoLike, AudioEqChain>();
+  let currentMode: EqMode = 'bypass';
+  let activeVideo: AudioEqVideoLike | null = null;
   // 單調遞增序號：防止前一次非同步 audioCtx.resume() 晚到完成時覆蓋使用者較新的切換
   let requestSeq = 0;
 
-  function setGainSmooth(gainParam, target, nowSec) {
+  function setGainSmooth(gainParam: AudioParamLike | undefined, target: number, nowSec: number): void {
     if (!gainParam) return;
     if (
       typeof gainParam.cancelScheduledValues === 'function' &&
@@ -94,9 +174,9 @@ export function createYouTubeAudioEq(options = {}) {
     gainParam.value = target;
   }
 
-  function applyGains(chain, mode) {
+  function applyGains(chain: AudioEqChain | undefined, mode: EqMode): void {
     if (!chain) return;
-    const now = Number.isFinite(audioCtx?.currentTime) ? audioCtx.currentTime : 0;
+    const now = Number.isFinite(audioCtx?.currentTime) ? (audioCtx as AudioContextLike).currentTime : 0;
     const isLow = mode === 'lowpass';
     const isHigh = mode === 'highpass';
     const isDry = !isLow && !isHigh;
@@ -105,7 +185,7 @@ export function createYouTubeAudioEq(options = {}) {
     setGainSmooth(chain.hpGain.gain, isHigh ? 1 : 0, now);
   }
 
-  function createFilter(ctx, type, frequencyHz) {
+  function createFilter(ctx: AudioContextLike, type: BiquadFilterType, frequencyHz: number): BiquadFilterNodeLike {
     const filter = ctx.createBiquadFilter();
     filter.type = type;
     filter.frequency.value = frequencyHz;
@@ -113,7 +193,7 @@ export function createYouTubeAudioEq(options = {}) {
     return filter;
   }
 
-  function ensureChain(videoEl) {
+  function ensureChain(videoEl: AudioEqVideoLike): AudioEqChain {
     const existing = chains.get(videoEl);
     if (existing) return existing;
 
@@ -153,12 +233,12 @@ export function createYouTubeAudioEq(options = {}) {
     hp2.connect(hpGain);
     hpGain.connect(audioCtx.destination);
 
-    const chain = { source, dryGain, lp1, lp2, lpGain, hp1, hp2, hpGain };
+    const chain: AudioEqChain = { source, dryGain, lp1, lp2, lpGain, hp1, hp2, hpGain };
     chains.set(videoEl, chain);
     return chain;
   }
 
-  function hasCrossOriginRestriction(videoEl) {
+  function hasCrossOriginRestriction(videoEl: AudioEqVideoLike | null | undefined): boolean {
     if (!videoEl || typeof videoEl.currentSrc !== 'string' || !videoEl.currentSrc) return false;
     // HTML5 中 crossorigin="" 代表 anonymous CORS 模式，只有 null / undefined 才是未啟用 CORS
     if (videoEl.crossOrigin !== null && videoEl.crossOrigin !== undefined) return false;
@@ -175,13 +255,13 @@ export function createYouTubeAudioEq(options = {}) {
     }
   }
 
-  function bypassChainIfAttached(videoEl) {
+  function bypassChainIfAttached(videoEl: AudioEqVideoLike | null | undefined): void {
     if (videoEl && chains.has(videoEl)) {
       applyGains(chains.get(videoEl), 'bypass');
     }
   }
 
-  function bypassVideo(videoEl) {
+  function bypassVideo(videoEl: AudioEqVideoLike | null | undefined): void {
     requestSeq += 1;
     currentMode = 'bypass';
     bypassChainIfAttached(videoEl);
@@ -363,7 +443,7 @@ export function createYouTubeAudioEq(options = {}) {
         bypassChainIfAttached(activeVideo);
       }
 
-      let chain;
+      let chain: AudioEqChain;
       try {
         chain = ensureChain(videoEl);
       } catch {

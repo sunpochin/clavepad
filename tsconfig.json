@@ -17,6 +17,7 @@
   },
   "include": [
     "src/**/*.ts",
+    "extension/**/*.ts",
     "scripts/**/*.ts",
     "tests/**/*.ts",
     "server.ts"

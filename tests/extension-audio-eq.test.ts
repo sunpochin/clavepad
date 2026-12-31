@@ -373,11 +373,11 @@ describe('createYouTubeAudioEq Web Audio 控制器', () => {
     // AudioContext 建構子拋錯（例如數量達上限或權限受阻）時須安全退回而非未捕捉拒絕
     const eqCtorThrow = createYouTubeAudioEq({
       getAudioContextCtor: () =>
-        class ThrowingAudioContext {
+        (class ThrowingAudioContext {
           constructor() {
             throw new Error('NotSupportedError');
           }
-        },
+        }) as unknown as new () => never,
     });
     const ctorThrowRes = await eqCtorThrow.setMode('lowpass', { id: 'ctor-throw' });
     expect(ctorThrowRes.ok).toBe(false);
