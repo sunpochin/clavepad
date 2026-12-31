@@ -105,7 +105,8 @@
 
   async function boot() {
     // 透過 web_accessible_resources 動態載入單一來源純模組（不重複拷貝進 content.js）
-    const [beatEngine, shareCodec, bridge, cssText] = await Promise.all([
+    const [audioEq, beatEngine, shareCodec, bridge, cssText] = await Promise.all([
+      import(chrome.runtime.getURL('audio-eq.js')),
       import(chrome.runtime.getURL('beat-engine.js')),
       import(chrome.runtime.getURL('share-codec.js')),
       import(chrome.runtime.getURL('bridge.js')),
@@ -114,6 +115,13 @@
         return res.text();
       }),
     ]);
+
+    const {
+      createYouTubeAudioEq,
+      EQ_MODES,
+      EQ_PRESETS,
+      getNextEqMode,
+    } = audioEq;
 
     const {
       evaluateBeatPosition,
@@ -153,12 +161,14 @@
       TAG_LABELS,
     } = bridge;
 
-    // 偏好與當前歌曲執行狀態
+    // 偏好與當前歌曲執行狀態（eqMode 故意不持久化，避免下次看非 Salsa 影片時預設悶音或觸發自動播放限制）
+    const audioEqCtrl = createYouTubeAudioEq();
     let prefs = normalizePrefs(await storageGet(PREFS_STORAGE_KEY));
     let pendingVid = null;
     let currentVid = null;
     let currentDoc = null;
     let docCorruptWarning = '';
+    let eqMode = 'bypass';
     let loopEnabled = false;
     let peeking = false;
     let shareDrawerOpen = false;
@@ -177,6 +187,8 @@
     let rafId = null;
     let videoObserver = null;
     let videoObserverTimer = null;
+    // 僅在 EQ 啟用期間獨立監測 <video> 替換／離樹，確保面板收合停止 rAF 後仍能即時清除過期 EQ 徽章與增益
+    let eqVideoObserver = null;
     let statusMessage = '';
     let routeGeneration = 0;
 
@@ -270,7 +282,10 @@
       rafId = requestAnimationFrame(tick);
     }
 
-    const onVideoPlay = () => startRafIfNeeded();
+    const onVideoPlay = () => {
+      audioEqCtrl.resumeIfAttached(videoEl);
+      startRafIfNeeded();
+    };
     const onVideoPauseOrEnd = () => {
       stopRaf();
       renderFrame(getVideoTimeMs());
@@ -281,8 +296,36 @@
     };
     const onVideoRateChange = () => renderFrame(getVideoTimeMs());
 
+    function stopEqVideoObserver() {
+      if (eqVideoObserver) {
+        eqVideoObserver.disconnect();
+        eqVideoObserver = null;
+      }
+    }
+
+    function syncEqVideoObserver() {
+      if (eqMode === 'bypass' || !videoEl || !currentVid || !currentDoc || !document.body) {
+        stopEqVideoObserver();
+        return;
+      }
+      if (eqVideoObserver || typeof MutationObserver !== 'function') return;
+      eqVideoObserver = new MutationObserver(() => {
+        if (!videoEl || eqMode === 'bypass') {
+          stopEqVideoObserver();
+          return;
+        }
+        const candidate = document.querySelector('video.html5-main-video');
+        if (!videoEl.isConnected || (candidate && candidate !== videoEl)) {
+          unbindVideo();
+          watchForVideo();
+        }
+      });
+      eqVideoObserver.observe(document.body, { childList: true, subtree: true });
+    }
+
     function unbindVideo() {
       stopRaf();
+      stopEqVideoObserver();
       if (videoObserver) {
         videoObserver.disconnect();
         videoObserver = null;
@@ -292,12 +335,19 @@
         videoObserverTimer = null;
       }
       if (videoEl) {
+        const hadEq = eqMode !== 'bypass';
+        audioEqCtrl.bypassVideo(videoEl);
+        eqMode = 'bypass';
         videoEl.removeEventListener('play', onVideoPlay);
         videoEl.removeEventListener('pause', onVideoPauseOrEnd);
         videoEl.removeEventListener('ended', onVideoPauseOrEnd);
         videoEl.removeEventListener('seeked', onVideoSeeked);
         videoEl.removeEventListener('ratechange', onVideoRateChange);
         videoEl = null;
+        // 若同一支影片期間 <video> 被抽換重建，立即同步按鈕、讀數與收合徽章避免顯示假 EQ 狀態
+        if (hadEq && currentDoc && ui) {
+          renderControls();
+        }
       }
     }
 
@@ -310,6 +360,10 @@
       videoEl.addEventListener('ended', onVideoPauseOrEnd);
       videoEl.addEventListener('seeked', onVideoSeeked);
       videoEl.addEventListener('ratechange', onVideoRateChange);
+      // 切歌後若 YouTube 重用已綁定元素且已提前自動播放，play 事件不會重發，須主動喚醒 AudioContext
+      if (!videoEl.paused && !videoEl.ended) {
+        audioEqCtrl.resumeIfAttached(videoEl);
+      }
       renderFrame(getVideoTimeMs());
       startRafIfNeeded();
     }
@@ -459,7 +513,17 @@
 
       const anchorCount = (currentDoc.anchors || []).length;
       const noteCount = (currentDoc.layers || []).reduce((sum, l) => sum + (l.notes?.length || 0), 0);
-      ui.badgeLabel.textContent = anchorCount > 0 ? `ClavePad · ${anchorCount}錨` : 'ClavePad';
+      const eqPreset = EQ_PRESETS[eqMode] || EQ_PRESETS.bypass;
+      ui.badgeLabel.textContent = ['ClavePad', anchorCount > 0 ? `${anchorCount}錨` : '', eqPreset.badgeSuffix]
+        .filter(Boolean)
+        .join(' · ');
+      ui.badgeBtn.classList.toggle('is-eq-active', eqMode !== 'bypass');
+
+      for (const btn of ui.eqButtons) {
+        btn.setAttribute('aria-pressed', String(btn.dataset.eq === eqMode));
+      }
+      ui.eqReadout.textContent = eqPreset.readout;
+      ui.eqReadout.classList.toggle('is-active', eqMode !== 'bypass');
 
       for (const btn of ui.filterButtons) {
         btn.setAttribute('aria-pressed', String(btn.dataset.filter === prefs.filter));
@@ -706,6 +770,36 @@
       }
     }
 
+    async function handleSelectEqMode(nextMode) {
+      if (!currentDoc || !currentVid) return;
+      const startGen = routeGeneration;
+      const startVid = currentVid;
+      const targetVideo = videoEl;
+      const res = await audioEqCtrl.setMode(nextMode, targetVideo);
+      // 必須先判斷 stale：切歌或卸載時已先呼叫 resetToBypass() 遞增 requestSeq，
+      // 若先跑世代檢查會把舊影片晚到的 resume() 誤判成需要再次 resetToBypass()，反而洗掉新影片剛開啟的 EQ
+      if (res.stale) return;
+      if (routeGeneration !== startGen || currentVid !== startVid || !currentDoc || targetVideo !== videoEl) {
+        audioEqCtrl.bypassVideo(targetVideo);
+        eqMode = audioEqCtrl.getMode();
+        if (currentDoc && ui) renderControls();
+        return;
+      }
+      eqMode = res.mode;
+      syncEqVideoObserver();
+      renderControls();
+      if (!res.ok) {
+        setStatus(res.message || '無法切換 EQ 濾鏡，已維持原音。', 'error');
+        return;
+      }
+      const preset = EQ_PRESETS[res.mode] || EQ_PRESETS.bypass;
+      if (res.mode === 'bypass') {
+        setStatus('已切回原音對照（Bypass）。');
+      } else {
+        setStatus(`已切換耳朵 EQ：${preset.label}（${preset.readout}）。`, 'ok');
+      }
+    }
+
     function setCollapsed(nextCollapsed) {
       prefs.collapsed = Boolean(nextCollapsed);
       endPeek();
@@ -839,6 +933,33 @@
           void persistPrefs();
         },
       });
+
+      const eqButtons = EQ_MODES.map((mode) => {
+        const preset = EQ_PRESETS[mode];
+        return h('button', {
+          type: 'button',
+          className: 'cp-chip cp-eq-chip',
+          dataset: { eq: mode },
+          'aria-pressed': String(mode === 'bypass'),
+          title: preset.title,
+          textContent: preset.label,
+          onClick: () => {
+            void handleSelectEqMode(mode);
+          },
+        });
+      });
+      const eqReadout = h('span', { className: 'cp-eq-readout', textContent: EQ_PRESETS.bypass.readout });
+      const eqRow = h(
+        'div',
+        { className: 'cp-eq-row' },
+        h(
+          'div',
+          { className: 'cp-eq-controls' },
+          h('span', { className: 'cp-eq-label' }, '耳朵 EQ ', h('kbd', { className: 'cp-hint-kbd', textContent: 'E' })),
+          h('div', { className: 'cp-filter-group', role: 'group', 'aria-label': '耳朵顯微鏡 EQ 濾鏡' }, eqButtons),
+        ),
+        eqReadout,
+      );
 
       const countBox = h('div', { className: 'cp-count-box', textContent: '—' });
       const legend = h('div', { className: 'cp-legend', textContent: '' });
@@ -1066,6 +1187,7 @@
           h('div', { className: 'cp-filter-group', role: 'group', 'aria-label': '教學重音濾鏡' }, filterButtons),
           blindBtn,
         ),
+        eqRow,
         h(
           'div',
           { className: 'cp-stage' },
@@ -1100,6 +1222,8 @@
         claveTypeBtn,
         shareToggleBtn,
         filterButtons,
+        eqButtons,
+        eqReadout,
         blindBtn,
         blindVeil,
         countBox,
@@ -1126,6 +1250,8 @@
       // 遞增世代以中止 pagehide 等直接卸載時仍在飛行中的 loadDocForVideo()
       routeGeneration += 1;
       pendingVid = null;
+      audioEqCtrl.resetToBypass();
+      eqMode = 'bypass';
       unbindVideo();
       endPeek();
       if (clearArmTimer !== null) {
@@ -1177,6 +1303,8 @@
 
       const myGen = ++routeGeneration;
       pendingVid = nextVid;
+      audioEqCtrl.resetToBypass();
+      eqMode = 'bypass';
       unbindVideo();
       endPeek();
       if (clearArmTimer !== null) {
@@ -1196,7 +1324,14 @@
 
       mountUi();
       if (ui) {
-        // 同步清掉上一支影片的殘留筆記與分享輸入／輸出欄，避免切歌途中誤複製舊連結
+        // 同步清掉上一支影片的殘留筆記、EQ 顯示與分享輸入／輸出欄，避免切歌途中誤複製舊連結或顯示假 EQ
+        for (const btn of ui.eqButtons) {
+          btn.setAttribute('aria-pressed', String(btn.dataset.eq === 'bypass'));
+        }
+        ui.eqReadout.textContent = EQ_PRESETS.bypass.readout;
+        ui.eqReadout.classList.remove('is-active');
+        ui.badgeLabel.textContent = 'ClavePad';
+        ui.badgeBtn.classList.remove('is-eq-active');
         ui.noteBanner.hidden = true;
         ui.notesList.textContent = '';
         ui.notesList.hidden = true;
@@ -1223,10 +1358,12 @@
       renderFrame(getVideoTimeMs());
     }
 
-    // 鍵盤快捷鍵：只在面板展開、未聚焦輸入框時攔截 T / 4 / P，收合時完全還給 YouTube 原生操作
+    // 鍵盤快捷鍵：只在面板展開、未聚焦輸入框時攔截 T / 4 / P / E，收合時完全還給 YouTube 原生操作
     const onGlobalKeyDown = (ev) => {
       if (!currentVid || !currentDoc || !ui || prefs.collapsed) return;
-      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (typeof ev.key !== 'string') return;
+      // 忽略 Shift+按鍵（避免搶走 YouTube 的 Shift+P 等組合鍵）與輸入法組字中按鍵；Caps Lock 不影響 shiftKey
+      if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey || ev.isComposing || ev.keyCode === 229) return;
       if (isEditableEvent(ev)) return;
 
       const key = ev.key.toLowerCase();
@@ -1242,10 +1379,15 @@
         ev.preventDefault();
         ev.stopPropagation();
         handleTapBridgeFour();
+      } else if (key === 'e' && !ev.repeat) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        void handleSelectEqMode(getNextEqMode(eqMode));
       }
     };
 
     const onGlobalKeyUp = (ev) => {
+      if (typeof ev.key !== 'string') return;
       if (ev.key.toLowerCase() === 'p') endPeek();
     };
 
@@ -1258,6 +1400,7 @@
         endPeek();
         stopRaf();
       } else if (videoEl && !videoEl.paused && !videoEl.ended) {
+        audioEqCtrl.resumeIfAttached(videoEl);
         startRafIfNeeded();
       }
     });

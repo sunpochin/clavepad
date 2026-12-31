@@ -97,6 +97,11 @@ select:focus-visible {
   background: var(--cp-subtle);
 }
 
+.cp-badge-toggle.is-eq-active {
+  border-color: var(--cp-conga);
+  box-shadow: 0 0 0 2px var(--cp-conga-soft), 0 8px 24px -10px rgba(30, 24, 20, 0.45);
+}
+
 .cp-panel {
   width: min(650px, calc(100vw - 24px));
   max-height: calc(100vh - 96px);
@@ -267,6 +272,65 @@ select:focus-visible {
 .cp-chip[data-filter="conga"][aria-pressed="true"] {
   background: var(--cp-conga);
   border-color: var(--cp-conga);
+}
+
+/* 耳朵顯微鏡 EQ 控制列 */
+.cp-eq-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--cp-line);
+  background: var(--cp-surface);
+}
+
+.cp-eq-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.cp-eq-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--cp-ink-2);
+  white-space: nowrap;
+}
+
+.cp-eq-chip[data-eq="bypass"][aria-pressed="true"] {
+  background: var(--cp-ink);
+  border-color: var(--cp-ink);
+  color: #fffdf8;
+}
+
+.cp-eq-chip[data-eq="lowpass"][aria-pressed="true"] {
+  background: var(--cp-conga);
+  border-color: var(--cp-conga);
+  color: #fffdf8;
+}
+
+.cp-eq-chip[data-eq="highpass"][aria-pressed="true"] {
+  background: var(--cp-clave);
+  border-color: var(--cp-clave);
+  color: #fffdf8;
+}
+
+.cp-eq-readout {
+  font-size: 10.5px;
+  color: var(--cp-ink-muted);
+  white-space: nowrap;
+}
+
+.cp-eq-readout.is-active {
+  color: var(--cp-ink);
+  font-weight: 700;
 }
 
 /* 16 格半拍舞台 + 毛玻璃盲聽遮罩 */
