@@ -674,9 +674,14 @@ export function transitionPracticeSession(
         loop,
         loopEnabled,
       };
+      const loopChanged = loop.aMs !== state.loop.aMs || loop.bMs !== state.loop.bMs;
       const shouldCancelRest = event.cancelRest !== false || !loopEnabled;
       if (state.phase === 'resting' && shouldCancelRest) {
         return { state: makeIdle(base), effects: [{ type: 'CANCEL_REST_TIMER' }] };
+      }
+      // 區間改變或關閉循環時清除舊的 settling_seek 守衛，避免等待舊起點而忽略新的 B 點
+      if (state.phase === 'settling_seek' && (loopChanged || !loopEnabled)) {
+        return { state: makeIdle(base), effects: [{ type: 'SYNC_CLOCK_POLICY', skipSync: false }] };
       }
       return { state: { ...state, ...base }, effects: [] };
     }

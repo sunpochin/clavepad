@@ -701,7 +701,7 @@ function applyIframePrivacyAttrs(player) {
 }
 
 async function mountYouTubeVideo(vid, useStandardHost = false) {
-  clearPostRestSeekGuard();
+  cancelPracticeRest('silent', { clearSeekGuard: true });
   state.mode = 'youtube';
   state.availableRates = [...DEFAULT_YOUTUBE_RATES];
   state.playbackRate = resolveAppliedSpeed(state.requestedRate, 'youtube', state.availableRates).appliedRate;
@@ -1512,6 +1512,8 @@ function applyLoopRange(aMs, bMs, message) {
   renderTimelineBar();
   renderPracticeUi();
   renderLoopSectionsList();
+  // 使用者主動套用新循環範圍時清除舊的休息後 seek 守衛，避免卡在舊 B 點忽略新範圍
+  cancelPracticeRest('silent', { clearSeekGuard: true });
   seekToMs(seekTargetMs, { internal: true });
   void persistCurrentDoc();
   if (message) {
@@ -2224,6 +2226,8 @@ function activateLoopSection(index) {
   renderTimelineBar();
   renderPracticeUi();
   renderLoopSectionsList();
+  // 切換已儲存區間屬於使用者主動跳轉，先解除可能殘留的 settling_seek 守衛
+  cancelPracticeRest('silent', { clearSeekGuard: true });
   seekToMs(seekTargetMs, { internal: true });
   void persistCurrentDoc();
 
@@ -2892,6 +2896,7 @@ function bindEvents() {
     const currentMs = getCurrentTimeMs();
     // 啟用循環時若播放頭在區間前（含前導起點前）或已超過 B 點，直接帶前導跳回起點
     if (currentMs < seekTargetMs || currentMs >= bMs) {
+      cancelPracticeRest('silent', { clearSeekGuard: true });
       seekToMs(seekTargetMs, { internal: true });
     }
     renderLoopReadout();
@@ -3623,7 +3628,12 @@ function bindEvents() {
       importTeacher: els.mergeIncTeacher.checked,
       importPeerLayers: els.mergeIncPeers.checked,
     });
+    const previousLoop = state.doc.loop;
     state.doc = merged;
+    if (merged.loop.aMs !== previousLoop.aMs || merged.loop.bMs !== previousLoop.bMs) {
+      syncPracticeLoopFromDoc({ cancelRest: true });
+      cancelPracticeRest('silent', { clearSeekGuard: true });
+    }
     state.pendingImportDoc = null;
     if (state.catalogSuggestion?.vid === inc.vid) {
       state.dismissedCatalogVids.add(inc.vid);

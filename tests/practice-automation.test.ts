@@ -977,4 +977,63 @@ describe('PracticeSessionFSM 確定性轉移契約', () => {
     expect(seekGuardBlocks).toBeGreaterThan(0);
     expect(repIncrements).toBeGreaterThan(0);
   });
+
+  test('PR #35 回歸：SET_LOOP 變更區間或關閉循環會清除過期 settling_seek 守衛；CANCEL_REST 支援 clearSeekGuard', () => {
+    const fsm = new PracticeSessionFSM({
+      loop: { aMs: 10_000, bMs: 18_000 },
+      loopEnabled: true,
+    });
+    fsm.dispatch({ type: 'PLAY_START', nowPerf: 0, mode: 'youtube', reportedMs: 10_000 });
+    fsm.dispatch({
+      type: 'TICK',
+      nowPerf: 1_000,
+      mode: 'youtube',
+      isPlaying: true,
+      reportedMs: 18_100,
+      timeMs: 18_100,
+      playbackRate: 1,
+      availableRates: [0.5, 0.75, 1],
+      config: { restSec: 1, leadInMode: '0' },
+      localBpm: 180,
+    });
+    const settling = fsm.dispatch({ type: 'REST_TIMEOUT', nowPerf: 2_000, mode: 'youtube', reportedMs: 18_100 });
+    expect(settling.state.phase).toBe('settling_seek');
+
+    // 變更循環區間 → 立即解除舊的 settling_seek 守衛並恢復同步
+    const updated = fsm.dispatch({
+      type: 'SET_LOOP',
+      loop: { aMs: 30_000, bMs: 31_000 },
+      enabled: true,
+      cancelRest: true,
+    });
+    expect(updated.state.phase).toBe('idle');
+    expect(updated.state.loop).toEqual({ aMs: 30_000, bMs: 31_000 });
+    expect(updated.effects).toEqual([{ type: 'SYNC_CLOCK_POLICY', skipSync: false }]);
+    assertSessionInvariants(updated.state);
+
+    // 即使區間未變，CANCEL_REST({ clearSeekGuard: true }) 也會解除守衛
+    fsm.dispatch({ type: 'PLAY_START', nowPerf: 3_000, mode: 'youtube', reportedMs: 30_000 });
+    fsm.dispatch({
+      type: 'TICK',
+      nowPerf: 4_000,
+      mode: 'youtube',
+      isPlaying: true,
+      reportedMs: 31_100,
+      timeMs: 31_100,
+      playbackRate: 1,
+      availableRates: [0.5, 0.75, 1],
+      config: { restSec: 1, leadInMode: '0' },
+      localBpm: 180,
+    });
+    expect(fsm.dispatch({ type: 'REST_TIMEOUT', nowPerf: 5_000, mode: 'youtube', reportedMs: 31_100 }).state.phase).toBe('settling_seek');
+    const cleared = fsm.dispatch({ type: 'CANCEL_REST', reason: 'silent', clearSeekGuard: true });
+    expect(cleared.state.phase).toBe('idle');
+    assertSessionInvariants(cleared.state);
+  });
+
+  test('PR #35 回歸：src/app.js 不得殘留已刪除的 clearPostRestSeekGuard 呼叫，且匯入合併須同步 FSM', async () => {
+    const appSource = await Bun.file(new URL('../src/app.js', import.meta.url)).text();
+    expect(appSource).not.toContain('clearPostRestSeekGuard');
+    expect(appSource).toContain('const previousLoop = state.doc.loop;');
+  });
 });
