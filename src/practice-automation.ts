@@ -693,6 +693,9 @@ export function transitionPracticeSession(
       if (!loopEnabled && state.phase === 'resting' && event.cancelRestOnDisable !== false) {
         return { state: makeIdle(base), effects: [{ type: 'CANCEL_REST_TIMER' }] };
       }
+      if (!loopEnabled && state.phase === 'settling_seek') {
+        return { state: makeIdle(base), effects: [{ type: 'SYNC_CLOCK_POLICY', skipSync: false }] };
+      }
       return { state: { ...state, loopEnabled }, effects: [] };
     }
 

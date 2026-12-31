@@ -1029,6 +1029,27 @@ describe('PracticeSessionFSM 確定性轉移契約', () => {
     const cleared = fsm.dispatch({ type: 'CANCEL_REST', reason: 'silent', clearSeekGuard: true });
     expect(cleared.state.phase).toBe('idle');
     assertSessionInvariants(cleared.state);
+
+    // Helium P2 回歸：透過 SET_LOOP_ENABLED 關閉循環也必須清除 settling_seek 守衛
+    fsm.dispatch({ type: 'PLAY_START', nowPerf: 6_000, mode: 'youtube', reportedMs: 30_000 });
+    fsm.dispatch({
+      type: 'TICK',
+      nowPerf: 7_000,
+      mode: 'youtube',
+      isPlaying: true,
+      reportedMs: 31_100,
+      timeMs: 31_100,
+      playbackRate: 1,
+      availableRates: [0.5, 0.75, 1],
+      config: { restSec: 1, leadInMode: '0' },
+      localBpm: 180,
+    });
+    expect(fsm.dispatch({ type: 'REST_TIMEOUT', nowPerf: 8_000, mode: 'youtube', reportedMs: 31_100 }).state.phase).toBe('settling_seek');
+    const disabled = fsm.dispatch({ type: 'SET_LOOP_ENABLED', enabled: false, cancelRestOnDisable: true });
+    expect(disabled.state.phase).toBe('idle');
+    expect(disabled.state.loopEnabled).toBe(false);
+    expect(disabled.effects).toEqual([{ type: 'SYNC_CLOCK_POLICY', skipSync: false }]);
+    assertSessionInvariants(disabled.state);
   });
 
   test('PR #35 回歸：src/app.js 不得殘留已刪除的 clearPostRestSeekGuard 呼叫，且匯入合併須同步 FSM', async () => {
